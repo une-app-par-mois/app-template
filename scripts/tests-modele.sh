@@ -135,33 +135,40 @@ done
 # Garde des fusions (.claude/hooks/guard-merge.sh), avec un faux gh et un réglage jetable.
 # Le modèle livre REPO vide : toute fusion est refusée tant qu'il n'est pas rempli.
 gm=$(mktemp -d)
-mkdir -p "$gm/bin" "$gm/config/app"
+mkdir -p "$gm/bin" "$gm/home/.config/app"
 sed "s|^REPO=''$|REPO='test/app'|; s|^SENSITIVE_PATHS=''$|SENSITIVE_PATHS='^src/paiement/'|" \
   .claude/hooks/guard-merge.sh >"$gm/guard-merge.sh" 2>/dev/null && chmod +x "$gm/guard-merge.sh"
+sed "s|^REPO=''$|REPO='test/my.app'|" .claude/hooks/guard-merge.sh >"$gm/guard-point.sh" 2>/dev/null &&
+  chmod +x "$gm/guard-point.sh"
+sed "s|^REPO=''$|REPO='test/app'|" .claude/hooks/guard-merge.sh >"$gm/guard-sans-chemins.sh" 2>/dev/null &&
+  chmod +x "$gm/guard-sans-chemins.sh"
 cat >"$gm/bin/gh" <<'SH'
 #!/bin/sh
 case "$1 $2" in
   "pr view") cat "$GM_DIR/pr.json" ;;
-  "api repos/test/app/commits/"*) cat "$GM_DIR/statuts.json" ;;
+  "api repos/test/"*"/pulls/12/files") cat "$GM_DIR/fichiers.json" ;;
+  "api repos/test/"*"/commits/"*) cat "$GM_DIR/statuts.json" ;;
   *) exit 1 ;;
 esac
 SH
 chmod +x "$gm/bin/gh"
 sha_gm=$(printf 'b%.0s' $(seq 1 40))
 fusion_gm="gh pr merge 12 --repo test/app --merge --match-head-commit $sha_gm"
-pr_gm() { # pr_gm <base> <zone sensible oui|non> <fichier>
-  jq -n --arg b "$1" --arg z "$2" --arg f "$3" \
-    '{baseRefName: $b, body: ("## Ticket\n\n[`docs/tickets/012-x.md`] · Fonctionnalités : F-01 · Zone sensible : " + $z + " · Vise : `groupe/jalon-1-x`"), files: [{path: $f}]}' \
+pr_gm() { # pr_gm <base> <zone sensible oui|non> <fichier> [ancien chemin]
+  jq -n --arg b "$1" --arg z "$2" \
+    '{baseRefName: $b, body: ("## Ticket\n\n[`docs/tickets/012-x.md`] · Fonctionnalités : F-01 · Zone sensible : " + $z + " · Vise : `groupe/jalon-1-x`")}' \
     >"$gm/pr.json"
+  jq -n --arg f "$3" --arg a "${4:-}" \
+    '[{filename: $f} + (if $a == "" then {} else {previous_filename: $a, status: "renamed"} end)]' >"$gm/fichiers.json"
 }
 statut_gm() { printf '[{"context":"ci-local","state":"%s"}]\n' "$1" >"$gm/statuts.json"; }
 reglage_gm() { # reglage_gm <niveau> <zoneSensible> <fusionJalon>
-  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"%s"}\n' "$1" "$2" "$3" >"$gm/config/app/autonomie.json"
+  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"%s"}\n' "$1" "$2" "$3" >"$gm/home/.config/app/autonomie.json"
 }
 garde() { # garde <décision attendue | rien> <commande> [hook]
   local sortie decision
   sortie=$(jq -n --arg c "$2" '{tool_input: {command: $c}}' |
-    GM_DIR="$gm" XDG_CONFIG_HOME="$gm/config" PATH="$gm/bin:$PATH" "${3:-$gm/guard-merge.sh}") || return 1
+    GM_DIR="$gm" HOME="$gm/home" PATH="$gm/bin:$PATH" "${3:-$gm/guard-merge.sh}") || return 1
   decision=$(printf '%s' "$sortie" | jq -r '.hookSpecificOutput.permissionDecision // "rien"' 2>/dev/null || echo rien)
   [ -n "$sortie" ] || decision=rien
   [ "$decision" = "$1" ]
@@ -200,9 +207,23 @@ verifier "garde : zone sensible sans pause, permise" 0 garde allow "$fusion_gm"
 reglage_gm ticket pause automatique
 pr_gm groupe/jalon-1-x non src/a.js
 verifier "garde : niveau ticket, demandé" 0 garde ask "$fusion_gm"
+reglage_gm jalon pause automatique
+pr_gm groupe/jalon-1-x non src/vieux.sh .claude/hooks/guard-merge.sh
+verifier "garde : garde-fou renommé hors de .claude, demandé" 0 garde ask "$fusion_gm"
+pr_gm groupe/jalon-1-x non src/CLAUDE.md
+verifier "garde : CLAUDE.md d'un sous-dossier, demandé" 0 garde ask "$fusion_gm"
+pr_gm groupe/jalon-1-x non .mcp.json
+verifier "garde : .mcp.json, demandé" 0 garde ask "$fusion_gm"
+pr_gm groupe/jalon-1-x non src/a.js
+verifier "garde : SENSITIVE_PATHS vide, PR traitée en sensible" 0 garde ask "$fusion_gm" "$gm/guard-sans-chemins.sh"
+verifier "garde : point de REPO pris à la lettre" 0 garde deny "gh pr merge 12 --repo test/myXapp --merge --match-head-commit $sha_gm" "$gm/guard-point.sh"
+verifier "garde : retour chariot refusé" 0 garde deny "$fusion_gm$(printf '\r')"
+sans_home() { jq -n --arg c "$fusion_gm" '{tool_input: {command: $c}}' |
+  env -u HOME GM_DIR="$gm" PATH="$gm/bin:$PATH" "$gm/guard-merge.sh" | jq -e '.hookSpecificOutput.permissionDecision == "deny"'; }
+verifier "garde : arrêt imprévu, refus" 0 sans_home
 reglage_gm jalon pause partout
 verifier "garde : réglage invalide refusé" 0 garde deny "$fusion_gm"
-rm -f "$gm/config/app/autonomie.json"
+rm -f "$gm/home/.config/app/autonomie.json"
 verifier "garde : sans réglage, demandé" 0 garde ask "$fusion_gm"
 rm -rf "$gm"
 
@@ -215,6 +236,17 @@ merge_non_permis() { ! jq -e '.permissions.allow[] | select(test("gh pr merge"))
 verifier "settings.json : gh pr merge laissé à la garde" 0 merge_non_permis
 garde_branchee() { jq -e '[.hooks.PreToolUse[].hooks[].command] | any(test("guard-merge.sh"))' .claude/settings.json; }
 verifier "settings.json : garde des fusions branchée" 0 garde_branchee
+refuse() { jq -e --arg r "$2" '.permissions.deny | index($r)' "$1"; }
+verifier "settings.json : push vers une autre branche refusé (refspec)" 0 refuse .claude/settings.json "Bash(git push *:*)"
+verifier "settings.json : push vers une branche de groupe refusé" 0 refuse .claude/settings.json "Bash(git push *groupe/*)"
+sans_sed() { ! jq -e '.permissions.allow[] | select(startswith("Bash(sed"))' .claude/permissions/moyen.json; }
+verifier "profil moyen : pas de sed (e, w)" 0 sans_sed
+exclusions_gh() { jq -e '.sandbox.excludedCommands | all(startswith("gh pr "))' .claude/permissions/ultra.json; }
+verifier "profil ultra : seuls des gh pr sortent du bac à sable" 0 exclusions_gh
+for interdit in "Bash(gh pr *--body-file*)" "Bash(gh pr * -F *)" "Bash(gh pr create *--repo*)" "Bash(gh pr create *-R *)" \
+  "Bash(gh pr edit *--repo*)" "Bash(gh pr edit *-R *)" 'Bash(gh pr *$(*)' 'Bash(gh pr *`*)' 'Bash(gh pr *<(*)'; do
+  verifier "profil ultra : $interdit refusé" 0 refuse .claude/permissions/ultra.json "$interdit"
+done
 
 if [ "$echecs" -gt 0 ]; then
   echo "$echecs vérification(s) en échec."
