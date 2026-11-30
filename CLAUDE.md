@@ -60,7 +60,7 @@ Ce fichier est lu par Claude Code à chaque session. Il fixe le contexte et les 
 - Ticket plus gros que prévu (plus de 10 fichiers, plus d'une session) : on le découpe **avant**.
 - Toute action irréversible ou extérieure au dépôt (publication, tag, réglages GitHub).
 
-Pose chaque décision sous forme de choix (options, avec ta recommandation en premier).
+Pose chaque décision sous forme de choix (options, avec ta recommandation en premier). En mode autonome (`ticket` ou `jalon`), seules les décisions réservées te font t'arrêter ; le reste devient une décision automatique (section « Décisions réservées et décisions automatiques »).
 
 ## Mode de CI
 
@@ -86,9 +86,22 @@ La branche de groupe ou de jalon part de `main`. Les workflows ne tournent que s
 Deux réglages du porteur, qu'il est seul à changer ; l'IA ne les modifie jamais.
 
 - **Profil de permissions** : le porteur copie `.claude/permissions/strict.json`, `moyen.json` ou `ultra.json` dans `.claude/settings.local.json` (non versionné). Les interdits, les demandes d'accord et les hooks de `.claude/settings.json` restent actifs avec chaque profil. `ultra` (toute commande, dans le bac à sable) : remplacer `~/.config/app` par le dossier du réglage de cette app ; seuls des `gh pr` sortent du bac à sable (sans `--body-file`, `-F`, autre `--repo` ni substitution `$(…)`), car une commande exclue lance aussi ses hooks git hors du bac à sable ; `git commit` reste dedans ; les push, la CI locale et `git pull` reviennent au porteur (`!`).
-- **Mode autonome** : lis `~/.config/[app]/autonomie.json` en début de session (absent : `manuel`). `niveau` : `manuel`, `ticket` (plan validé par l'IA, recommandation prise à chaque choix technique ou d'architecture, notée sous « Choix automatiques » dans le ticket et la PR) ou `jalon` (de plus, les tickets du jalon s'enchaînent) ; `zoneSensible` : `pause` ou `sans-pause` (deux revues de sécurité, relecture du porteur avant la fusion du jalon dans `main`) ; `fusionJalon` : `manuelle` ou `automatique`.
-- Restent toujours au porteur : la fusion dans `main`, toute dépense (quota compris), une nouvelle dépendance, une action extérieure ou irréversible, un choix de produit ou de sécurité, le changement d'un réglage. Arrête-toi après deux échecs de suite d'une même vérification.
+- **Mode autonome** : lis `~/.config/[app]/autonomie.json` en début de session (absent : `manuel`). `niveau` : `manuel`, `ticket` (plan annoncé sans l'attendre, sauf zone sensible ou décision réservée ; décisions automatiques jusqu'à la PR) ou `jalon` (de plus, les tickets du jalon s'enchaînent, ou avancent par lots) ; `zoneSensible` : `pause` ou `sans-pause` (deux revues de sécurité, relecture du porteur avant la fusion du jalon dans `main`) ; `fusionJalon` : `manuelle` ou `automatique`.
+- Restent toujours au porteur : la fusion dans `main`, toute dépense (quota compris), une nouvelle dépendance, une action extérieure ou irréversible, une décision réservée, le changement d'un réglage. Arrête-toi après deux échecs de suite d'une même vérification.
 - **Garde des fusions** (`.claude/hooks/guard-merge.sh`) : elle décide de chaque fusion. À la création de l'app, remplir `REPO` (`<propriétaire>/<app>`) et `SENSITIVE_PATHS` (chemins des zones sensibles du cadrage) ; tant que `REPO` est vide, toute fusion est refusée. Elle ne permet seule qu'une fusion dans une branche de groupe, si le réglage le dit, si le statut `ci-local` du commit exact est vert et si la PR ne touche aucun garde-fou. Limite : elle arrête les erreurs, pas une fusion déguisée par le shell ; la relecture du porteur en fin de jalon reste la garantie.
+
+### Décisions réservées et décisions automatiques
+
+En mode `ticket` ou `jalon` seulement ; en `manuel`, tout est posé au porteur.
+
+- **Réservées au porteur**, toujours en QCM : cadrage et ses validations (maquettes comprises), niveau, mode et lieu de la CI ; sécurité, règles absolues, données personnelles, conformité ; dépendance nouvelle ou dépense ; contradiction avec un document validé ; zone sensible ; action irréversible ou extérieure ; choix sans recommandation nette.
+- **Automatiques**, tout le reste quand ta recommandation est nette (spécification absente ou ambiguë, texte, affichage, découpage, cas limite, architecture interne) : applique-la, continue, ajoute une ligne à `docs/DECISIONS.md` et liste-la dans la PR sous « Décisions automatiques à relire ». En fin de jalon, dis combien ont été annulées.
+- **Contradicteur** : avant la PR d'un ticket qui a des décisions automatiques, lance le sous-agent `contradicteur` (`.claude/agents/`) avec ses lignes de `docs/DECISIONS.md` et la branche, sans ton raisonnement. Argument convaincant : change, état « changée après contradiction » ; sinon garde, « contestée, maintenue : <raison> » ; « à réserver au porteur » : pose-lui la question. La PR liste les contestées en premier.
+- **File du porteur** : une question réservée qui manque seulement de recommandation nette, ou qui ajuste une décision du porteur sur un cas limite, et qui est facile à défaire (aucune donnée effacée ni réécrite, pas de migration, pas de texte légal) : applique ton option, note-la dans `docs/QUESTIONS.md`, et pose la file en QCM en fin de jalon. Maquette, sécurité, règles absolues, données, conformité, dépendances et irréversible restent posés sur le moment.
+
+### Travail par lot
+
+Avec `niveau` `jalon`, 2 à 4 tickets sans dépendance entre eux. Séance de lancement : le sous-agent `pre-analyse` sort les questions prévisibles de chaque ticket, le porteur y répond en une fois. Puis au plus 3 sous-agents `codeur`, chacun dans son worktree (`npm ci && npm run prepare` pour les hooks), qui ne posent aucune question et n'écrivent que dans la fiche de leur ticket. Intégration par toi seule : `/code-review`, contradicteur, `/security-review`, PR fusionnées une par une dans la branche du jalon (garde des fusions), puis branche du jalon fusionnée dans les branches restantes par `git merge`. Séance de clôture : file du porteur, décisions à relire, vérifications sur le vrai support, ménage des worktrees avec son accord. Un cas réservé attend la séance suivante ; seul l'irréversible ou l'extérieur se pose sur le moment.
 
 ## Cycle d'un ticket
 

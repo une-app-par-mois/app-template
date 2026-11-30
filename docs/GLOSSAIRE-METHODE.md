@@ -15,6 +15,8 @@ Les mots et abréviations de la méthode de travail (cycle de ticket, CI, garde-
 | CLAUDE.md | Fichier de consignes que Claude Code lit au début de chaque session. |
 | CodeQL | Analyse de sécurité du code fournie par GitHub ; gratuite sur un dépôt public seulement (sa licence l'interdit sur un dépôt privé sans offre payante). |
 | Commit | Enregistrement d'un ensemble de modifications dans Git, avec un message. |
+| Contradicteur | Sous-agent en lecture seule, lancé avant la PR d'un ticket, qui cherche où les décisions automatiques se sont trompées ; il ne tranche rien. |
+| Décision automatique | Choix que l'IA fait seule en mode autonome, en appliquant sa recommandation nette, hors des décisions réservées au porteur ; noté dans `docs/DECISIONS.md` et relu dans la PR. |
 | Dependabot | Service de GitHub qui propose les mises à jour des dépendances et signale leurs failles. |
 | Dépendance | Bibliothèque externe utilisée par l'app. |
 | DoD | Definition of Done : liste des critères à cocher pour qu'un ticket soit terminé. |
@@ -22,6 +24,7 @@ Les mots et abréviations de la méthode de travail (cycle de ticket, CI, garde-
 | ETAT.md | État courant du projet en 100 lignes au plus : ticket en cours, prochaines étapes, points d'attention. |
 | F-01, F-02… | Identifiants des fonctionnalités du cadrage, cités dans le code et le nom des tests. |
 | Fusion (merge) | Intégration d'une branche dans une autre. `--squash` en fait un seul commit ; `--merge` garde tous les commits. |
+| File du porteur | Questions faciles à défaire, appliquées par l'IA et notées « en attente du porteur » dans `docs/QUESTIONS.md`, posées en lot en fin de jalon. |
 | gitleaks | Outil qui cherche les secrets (clés, mots de passe) dans le code et l'historique Git. |
 | Glossaire du cadrage | Un mot par notion, le même dans le code, les textes et les documents. |
 | Hook | Script lancé automatiquement à un moment précis : avant un commit, avant un envoi, avant une commande de Claude Code. |
@@ -47,5 +50,6 @@ Les mots et abréviations de la méthode de travail (cycle de ticket, CI, garde-
 | Tag | Étiquette posée sur un commit pour marquer une version (`v1.0.0`) ; déclenche la publication. |
 | Ticket | Unité de travail : une intention, une session, moins de 10 fichiers. |
 | Vibe coding | Développement où l'IA écrit tout le code ; l'humain décide, valide et vérifie. |
+| Travail par lot | 2 à 4 tickets développés en parallèle par des agents de code, chacun dans son worktree, entre une séance de lancement et une séance de clôture avec le porteur. |
 | Workflow | Fichier de GitHub Actions qui décrit les travaux de la CI. |
 | Zone sensible | Partie du code où une erreur touche les données, la sécurité ou l'exactitude : revue renforcée. |
