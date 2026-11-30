@@ -8,6 +8,7 @@ Les mots et abréviations de la méthode de travail (cycle de ticket, CI, garde-
 | API | Interface par laquelle un programme en appelle un autre, par exemple un serveur. |
 | ask / deny | Règles de Claude Code : « ask » demande votre accord avant l'action, « deny » l'interdit toujours. |
 | Attestation de provenance | Preuve signée par GitHub qu'un fichier publié a bien été construit par la CI, depuis ce dépôt. |
+| Bac à sable | Isolement de Claude Code (bubblewrap sous Linux) : chaque commande du shell tourne avec un réseau limité à une liste d'hôtes et sans droit d'écriture sur les garde-fous ; base du profil `ultra`. |
 | Branche | Ligne de travail parallèle dans Git ; une par ticket, une par groupe ou par jalon. |
 | CI | Intégration continue : tests et contrôles lancés sur chaque PR vers `main`, par GitHub Actions ou en local (CI locale). |
 | CI locale | La CI lancée sur le poste par `scripts/ci-local.sh`, sans GitHub Actions, dans une copie propre du dernier commit ; son résultat est déposé en statut de commit. |
@@ -26,11 +27,13 @@ Les mots et abréviations de la méthode de travail (cycle de ticket, CI, garde-
 | Hook | Script lancé automatiquement à un moment précis : avant un commit, avant un envoi, avant une commande de Claude Code. |
 | Jalon | Étape du projet avec un objectif et un critère de sortie vérifiable ; regroupe plusieurs tickets. |
 | main | Branche principale, protégée : on n'y arrive que par une PR. |
+| Mode autonome | Réglage du porteur, hors du dépôt, qui fixe jusqu'où l'IA avance seule (`manuel`, `ticket`, `jalon`) ; la fusion dans `main`, les dépenses et les choix de produit ou de sécurité restent toujours au porteur. |
 | OWASP | Fondation qui publie le Top 10 des failles de sécurité les plus courantes du web. |
 | POC | Proof of Concept, preuve de concept : code jetable qui mesure si la partie risquée est faisable. |
 | Porteur | La personne qui décide du produit, valide les plans, teste et relit. |
 | PR | Pull Request : demande de fusion d'une branche, avec sa description, sa CI et sa revue. |
 | PRD | Product Requirements Document : document des exigences du produit, numérotées et vérifiables. |
+| Profil de permissions | Jeu de règles de Claude Code (`strict`, `moyen`, `ultra`) que le porteur copie dans `.claude/settings.local.json` pour réduire les demandes d'accord ; les interdits du projet restent actifs. |
 | PROMPTS.md | Journal des prompts clés : ce que l'IA a fait, ce que le porteur a corrigé. |
 | QCM | Question à choix multiples : forme sous laquelle l'IA vous pose chaque décision, sa recommandation en premier. |
 | Rebase | Réécriture de l'historique d'une branche ; interdite sur une branche déjà envoyée. |

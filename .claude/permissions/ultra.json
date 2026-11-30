@@ -1,0 +1,86 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(*)"
+    ],
+    "deny": [
+      "Bash(curl *)",
+      "Bash(curl)",
+      "Bash(*| curl*)",
+      "Bash(wget *)",
+      "Bash(*| wget*)",
+      "Bash(nc *)",
+      "Bash(*| nc *)",
+      "Bash(ncat *)",
+      "Bash(telnet *)",
+      "Bash(gh extension *)",
+      "Bash(gh extension)",
+      "Bash(gh ext *)",
+      "Bash(gh ext)",
+      "Bash(gh config set*)",
+      "Bash(gh config clear*)",
+      "Bash(gh browse*)",
+      "Bash(gh *--web*)",
+      "Bash(gh pr view *-w*)",
+      "Bash(git push *--rec*)",
+      "Bash(git push *--ex*)",
+      "Bash(git push *--repo*)",
+      "Bash(*BROWSER=*)",
+      "Bash(*EDITOR=*)",
+      "Bash(*PAGER=*)",
+      "Bash(*GH_CONFIG_DIR*)",
+      "Bash(*GIT_DIR*)",
+      "Bash(*GIT_WORK_TREE*)",
+      "Bash(*GIT_EXEC_PATH*)",
+      "Bash(*GIT_TEMPLATE_DIR*)",
+      "Bash(*GIT_SSH*)",
+      "Bash(*GIT_ASKPASS*)",
+      "Bash(gh pr *--body-file*)",
+      "Bash(gh pr * -F *)",
+      "Bash(gh pr create *--repo*)",
+      "Bash(gh pr create *-R *)",
+      "Bash(gh pr edit *--repo*)",
+      "Bash(gh pr edit *-R *)",
+      "Bash(gh pr *$(*)",
+      "Bash(gh pr *`*)",
+      "Bash(gh pr *<(*)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "gh pr view *",
+      "gh pr list *",
+      "gh pr checks *",
+      "gh pr diff *",
+      "gh pr create *",
+      "gh pr edit *",
+      "gh pr merge *"
+    ],
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "registry.npmjs.org",
+        "semgrep.dev"
+      ]
+    },
+    "filesystem": {
+      "denyWrite": [
+        "./.claude/settings.json",
+        "./.claude/settings.local.json",
+        "./.claude/hooks",
+        "./.claude/permissions",
+        "./.github",
+        "./scripts",
+        "./.npmrc",
+        "./.semgrep-baseline",
+        "./CLAUDE.md",
+        "~/.config/app"
+      ]
+    }
+  }
+}
