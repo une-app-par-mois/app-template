@@ -24,6 +24,8 @@
       "Bash(git push *--mirror*)",
       "Bash(git push *--delete*)",
       "Bash(git push * :*)",
+      "Bash(git push *:*)",
+      "Bash(git push *groupe/*)",
       "Bash(git * --no-verify*)",
       "Bash(git * --no-v*)",
       "Bash(git commit -n*)",
@@ -57,7 +59,19 @@
       "Bash(gh api graphql*mutation*)",
       "Bash(ssh *)",
       "Bash(scp *)",
-      "Bash(rsync *)"
+      "Bash(rsync *)",
+      "Bash(*core.hooksPath*)",
+      "Bash(*GIT_CONFIG*)",
+      "Bash(git difftool*)",
+      "Bash(git * --output*)",
+      "Bash(git * --ext-diff*)",
+      "Bash(git remote add*)",
+      "Bash(git remote set-url*)",
+      "Bash(gh pr edit *--base*)",
+      "Bash(gh pr edit * -B *)",
+      "Bash(gh pr edit *-B*)",
+      "Bash(gh alias*)",
+      "Bash(gh api graphql*)"
     ],
     "ask": [
       "Edit(.github/workflows/**)",
@@ -84,27 +98,44 @@
       "Bash(git config *)",
       "Bash(git tag*)",
       "Bash(*release-local.sh*)",
-      "Bash(gh release create*)"
+      "Bash(gh release create*)",
+      "Bash(*.claude/settings*)",
+      "Bash(*.claude/permissions*)",
+      "Bash(*.claude/hooks*)",
+      "Bash(*autonomie*)",
+      "Bash(*settings.local*)",
+      "Bash(*.claude//*)",
+      "Bash(*.claude/./*)",
+      "Bash(cd *.claude)",
+      "Bash(cd .claude*)"
     ],
     "allow": [
-      "Bash(./scripts/test.sh*)",
-      "Bash(./scripts/ci-local.sh*)",
-      "Bash(git status*)",
-      "Bash(git diff*)",
-      "Bash(git log*)",
+      "Bash(ls *)",
+      "Bash(ls)",
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(wc *)",
+      "Bash(grep *)",
+      "Bash(jq *)",
+      "Bash(diff *)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git log)",
+      "Bash(git log *)",
       "Bash(git show *)",
-      "Bash(git add *)",
-      "Bash(git commit *)",
-      "Bash(git push *)",
-      "Bash(git switch *)",
-      "Bash(git fetch *)",
-      "Bash(git pull *)",
-      "Bash(gh pr create *)",
-      "Bash(gh pr edit *)",
+      "Bash(git branch --show-current)",
+      "Bash(git branch -a *)",
+      "Bash(git branch --list *)",
+      "Bash(git rev-parse *)",
+      "Bash(git ls-files *)",
+      "Bash(git worktree list *)",
       "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
       "Bash(gh pr checks *)",
-      "Bash(gh pr merge *)",
-      "Bash(gh run *)"
+      "Bash(gh pr diff *)"
     ]
   },
   "hooks": {
@@ -114,7 +145,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/block-secrets.sh"
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/block-secrets.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/guard-merge.sh",
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       }

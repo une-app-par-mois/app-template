@@ -81,6 +81,15 @@ Lieu de la CI : **[GitHub Actions | local]** ; lieu de la release : **[GitHub Ac
 
 La branche de groupe ou de jalon part de `main`. Les workflows ne tournent que sur les PR vers `main`. En zone sensible, le ticket reste dans son groupe, avec `/security-review` et la relecture du porteur avant sa fusion dans le groupe.
 
+## Permissions et mode autonome
+
+Deux réglages du porteur, qu'il est seul à changer ; l'IA ne les modifie jamais.
+
+- **Profil de permissions** : le porteur copie `.claude/permissions/strict.json`, `moyen.json` ou `ultra.json` dans `.claude/settings.local.json` (non versionné). Les interdits, les demandes d'accord et les hooks de `.claude/settings.json` restent actifs avec chaque profil. `ultra` (toute commande, dans le bac à sable) : remplacer `~/.config/app` par le dossier du réglage de cette app ; seuls des `gh pr` sortent du bac à sable (sans `--body-file`, `-F`, autre `--repo` ni substitution `$(…)`), car une commande exclue lance aussi ses hooks git hors du bac à sable ; `git commit` reste dedans ; les push, la CI locale et `git pull` reviennent au porteur (`!`).
+- **Mode autonome** : lis `~/.config/[app]/autonomie.json` en début de session (absent : `manuel`). `niveau` : `manuel`, `ticket` (plan validé par l'IA, recommandation prise à chaque choix technique ou d'architecture, notée sous « Choix automatiques » dans le ticket et la PR) ou `jalon` (de plus, les tickets du jalon s'enchaînent) ; `zoneSensible` : `pause` ou `sans-pause` (deux revues de sécurité, relecture du porteur avant la fusion du jalon dans `main`) ; `fusionJalon` : `manuelle` ou `automatique`.
+- Restent toujours au porteur : la fusion dans `main`, toute dépense (quota compris), une nouvelle dépendance, une action extérieure ou irréversible, un choix de produit ou de sécurité, le changement d'un réglage. Arrête-toi après deux échecs de suite d'une même vérification.
+- **Garde des fusions** (`.claude/hooks/guard-merge.sh`) : elle décide de chaque fusion. À la création de l'app, remplir `REPO` (`<propriétaire>/<app>`) et `SENSITIVE_PATHS` (chemins des zones sensibles du cadrage) ; tant que `REPO` est vide, toute fusion est refusée. Elle ne permet seule qu'une fusion dans une branche de groupe, si le réglage le dit, si le statut `ci-local` du commit exact est vert et si la PR ne touche aucun garde-fou. Limite : elle arrête les erreurs, pas une fusion déguisée par le shell ; la relecture du porteur en fin de jalon reste la garantie.
+
 ## Cycle d'un ticket
 
 1. **Plan validé** (ci-dessus), puis une branche `ticket/<numéro>-<intitulé-court>`, partie de `main` (mode par ticket) ou de la branche de groupe. Jamais de commit sur `main`.
@@ -88,8 +97,8 @@ La branche de groupe ou de jalon part de `main`. Les workflows ne tournent que s
 3. **Vérifications** : `./scripts/test.sh` passe ; `/code-review` lancé, et `/security-review` en zone sensible.
 4. **PR** avec le modèle : ce qui change, tests, zone sensible oui/non, Definition of Done cochée, **ce qui n'a pas été vérifié**.
 5. **Fusion par l'IA** (jamais `--admin`, jamais de suppression de branche ; en zone sensible, seulement après la relecture du porteur) :
-   - **vers une branche de groupe** : après `./scripts/test.sh` et `/code-review`, sans attendre la CI GitHub (CI locale : elle ne coûte rien, donc `./scripts/ci-local.sh --verify <sha>` doit passer aussi), en gardant les commits pour que gitleaks les parcoure tous : `gh pr merge <n> --merge --match-head-commit <sha>` ;
-   - **vers `main`** (ticket seul ou groupe complet) : seulement quand **tous les travaux de la CI sont verts** sur le dernier commit (CI locale : `./scripts/ci-local.sh --verify <sha>` passe) et que la branche contient le `main` actuel (`git merge-base --is-ancestor origin/main <sha>` ; sinon `main` y est fusionné, jamais de rebase d'une branche poussée) : `gh pr merge <n> --squash --match-head-commit <sha>`. Un échec se corrige sur une branche de ticket ou sur la branche de groupe, puis la CI repart.
+   - **vers une branche de groupe** : après `./scripts/test.sh` et `/code-review`, sans attendre la CI GitHub (CI locale : elle ne coûte rien, donc `./scripts/ci-local.sh --verify <sha>` doit passer aussi), en gardant les commits pour que gitleaks les parcoure tous : `gh pr merge <n> --repo <propriétaire>/<app> --merge --match-head-commit <sha>` ;
+   - **vers `main`** (ticket seul ou groupe complet) : toujours avec l'**accord du porteur** (la garde des fusions le demande), et seulement quand **tous les travaux de la CI sont verts** sur le dernier commit (CI locale : `./scripts/ci-local.sh --verify <sha>` passe) et que la branche contient le `main` actuel (`git merge-base --is-ancestor origin/main <sha>` ; sinon `main` y est fusionné, jamais de rebase d'une branche poussée) : `gh pr merge <n> --repo <propriétaire>/<app> --squash --match-head-commit <sha>`. Un échec se corrige sur une branche de ticket ou sur la branche de groupe, puis la CI repart.
 6. **Journal** : `ETAT.md` à jour ; entrée dans `PROMPTS.md` si l'étape est importante.
 
 Messages de commit en français, « `Domaine : ce qui change` », 72 caractères au plus en première ligne (vérifié par le hook `commit-msg`).
@@ -100,7 +109,7 @@ Messages de commit en français, « `Domaine : ce qui change` », 72 caractères
 - Toute règle tirée d'une exigence cite son identifiant dans le code et dans le nom du test (`F-03`).
 - Pas de code mort, pas de `TODO` sans numéro de ticket, fichiers de 300 lignes au plus.
 - Écrire un code que je peux comprendre et expliquer.
-- Ne pas modifier `.github/workflows/`, `.claude/`, `scripts/hooks/`, `.semgrep-baseline`, `.npmrc`, `scripts/scripts-installation-revus.txt`, `LICENSE`, `SECURITY.md` ni ce fichier sans me le demander.
+- Ne pas modifier `.github/workflows/`, `.claude/` (profils de permissions compris), `scripts/hooks/`, `.semgrep-baseline`, `.npmrc`, `scripts/scripts-installation-revus.txt`, `LICENSE`, `SECURITY.md` ni ce fichier sans me le demander.
 - Les idées hors périmètre vont dans `docs/IDEES.md`, jamais directement dans le code.
 
 ## Journal
