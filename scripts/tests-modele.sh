@@ -132,8 +132,89 @@ for workflow in .github/workflows/*.yml; do
   fi
 done
 
+# Garde des fusions (.claude/hooks/guard-merge.sh), avec un faux gh et un réglage jetable.
+# Le modèle livre REPO vide : toute fusion est refusée tant qu'il n'est pas rempli.
+gm=$(mktemp -d)
+mkdir -p "$gm/bin" "$gm/config/app"
+sed "s|^REPO=''$|REPO='test/app'|; s|^SENSITIVE_PATHS=''$|SENSITIVE_PATHS='^src/paiement/'|" \
+  .claude/hooks/guard-merge.sh >"$gm/guard-merge.sh" 2>/dev/null && chmod +x "$gm/guard-merge.sh"
+cat >"$gm/bin/gh" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "pr view") cat "$GM_DIR/pr.json" ;;
+  "api repos/test/app/commits/"*) cat "$GM_DIR/statuts.json" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$gm/bin/gh"
+sha_gm=$(printf 'b%.0s' $(seq 1 40))
+fusion_gm="gh pr merge 12 --repo test/app --merge --match-head-commit $sha_gm"
+pr_gm() { # pr_gm <base> <zone sensible oui|non> <fichier>
+  jq -n --arg b "$1" --arg z "$2" --arg f "$3" \
+    '{baseRefName: $b, body: ("## Ticket\n\n[`docs/tickets/012-x.md`] · Fonctionnalités : F-01 · Zone sensible : " + $z + " · Vise : `groupe/jalon-1-x`"), files: [{path: $f}]}' \
+    >"$gm/pr.json"
+}
+statut_gm() { printf '[{"context":"ci-local","state":"%s"}]\n' "$1" >"$gm/statuts.json"; }
+reglage_gm() { # reglage_gm <niveau> <zoneSensible> <fusionJalon>
+  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"%s"}\n' "$1" "$2" "$3" >"$gm/config/app/autonomie.json"
+}
+garde() { # garde <décision attendue | rien> <commande> [hook]
+  local sortie decision
+  sortie=$(jq -n --arg c "$2" '{tool_input: {command: $c}}' |
+    GM_DIR="$gm" XDG_CONFIG_HOME="$gm/config" PATH="$gm/bin:$PATH" "${3:-$gm/guard-merge.sh}") || return 1
+  decision=$(printf '%s' "$sortie" | jq -r '.hookSpecificOutput.permissionDecision // "rien"' 2>/dev/null || echo rien)
+  [ -n "$sortie" ] || decision=rien
+  [ "$decision" = "$1" ]
+}
+pr_gm groupe/jalon-1-x non src/a.js
+statut_gm success
+reglage_gm jalon pause automatique
+verifier "garde : modèle non rempli, fusion refusée" 0 garde deny "$fusion_gm" .claude/hooks/guard-merge.sh
+verifier "garde : commande sans gh laissée passer" 0 garde rien "git status"
+verifier "garde : gh sans fusion laissé passer" 0 garde rien "gh pr view 12"
+verifier "garde : forme libre refusée" 0 garde deny "gh pr merge 12 --merge"
+verifier "garde : autre dépôt refusé" 0 garde deny "gh pr merge 12 --repo autre/app --merge --match-head-commit $sha_gm"
+verifier "garde : fusion masquée par des guillemets refusée" 0 garde deny "g'h' pr merge 12"
+verifier "garde : deux lignes refusées" 0 garde deny "$fusion_gm
+echo"
+verifier "garde : alias gh refusé" 0 garde deny "gh alias set m 'pr merge'"
+verifier "garde : écriture gh api refusée" 0 garde deny "gh api -X PUT repos/test/app/pulls/12/merge"
+verifier "garde : changement de base refusé" 0 garde deny "gh pr edit 12 --base main"
+verifier "garde : fusion automatique dans le jalon permise" 0 garde allow "$fusion_gm"
+pr_gm main non src/a.js
+verifier "garde : vers main, --squash demandé au porteur" 0 garde ask "gh pr merge 12 --repo test/app --squash --match-head-commit $sha_gm"
+verifier "garde : vers main, --merge refusé" 0 garde deny "$fusion_gm"
+pr_gm groupe/jalon-1-x non src/a.js
+verifier "garde : vers le jalon, --squash refusé" 0 garde deny "gh pr merge 12 --repo test/app --squash --match-head-commit $sha_gm"
+statut_gm failure
+verifier "garde : CI locale rouge, demandé" 0 garde ask "$fusion_gm"
+statut_gm success
+pr_gm groupe/jalon-1-x non .claude/settings.json
+verifier "garde : garde-fou modifié, demandé" 0 garde ask "$fusion_gm"
+pr_gm groupe/jalon-1-x non src/paiement/carte.js
+verifier "garde : fichier en zone sensible, demandé" 0 garde ask "$fusion_gm"
+pr_gm groupe/jalon-1-x oui src/a.js
+verifier "garde : zone sensible annoncée, demandé" 0 garde ask "$fusion_gm"
+reglage_gm jalon sans-pause automatique
+verifier "garde : zone sensible sans pause, permise" 0 garde allow "$fusion_gm"
+reglage_gm ticket pause automatique
+pr_gm groupe/jalon-1-x non src/a.js
+verifier "garde : niveau ticket, demandé" 0 garde ask "$fusion_gm"
+reglage_gm jalon pause partout
+verifier "garde : réglage invalide refusé" 0 garde deny "$fusion_gm"
+rm -f "$gm/config/app/autonomie.json"
+verifier "garde : sans réglage, demandé" 0 garde ask "$fusion_gm"
+rm -rf "$gm"
+
 # Réglages de Claude Code : JSON valide
 verifier ".claude/settings.json valide" 0 jq empty .claude/settings.json
+for profil in strict moyen ultra; do
+  verifier "profil $profil : JSON valide" 0 jq empty ".claude/permissions/$profil.json"
+done
+merge_non_permis() { ! jq -e '.permissions.allow[] | select(test("gh pr merge"))' .claude/settings.json; }
+verifier "settings.json : gh pr merge laissé à la garde" 0 merge_non_permis
+garde_branchee() { jq -e '[.hooks.PreToolUse[].hooks[].command] | any(test("guard-merge.sh"))' .claude/settings.json; }
+verifier "settings.json : garde des fusions branchée" 0 garde_branchee
 
 if [ "$echecs" -gt 0 ]; then
   echo "$echecs vérification(s) en échec."
