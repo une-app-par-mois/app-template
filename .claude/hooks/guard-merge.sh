@@ -75,7 +75,7 @@ case "$command" in
 "* | *"$cr"*) decide deny "a merge is written alone, on one line." ;;
 esac
 form='^gh pr merge [0-9]+ --repo [^ ]+ --(merge|squash) --match-head-commit [0-9a-f]{40}$'
-refused="refused form. Only form: gh pr merge <n> --repo $REPO --merge|--squash --match-head-commit <40-character sha>. Text quoting a merge goes through a file (git commit -F, --body-file)."
+refused="refused form. Only form: gh pr merge <n> --repo $REPO --merge|--squash --match-head-commit <40-character sha>. Text quoting a merge goes through a file (git commit -F) or avoids the command's words."
 printf '%s\n' "$command" | grep -qE "$form" || decide deny "$refused"
 # The repository is compared as plain text: a dot in REPO is not a wildcard.
 [ "$(printf '%s\n' "$command" | sed -E 's/.* --repo ([^ ]+) .*/\1/')" = "$REPO" ] || decide deny "$refused"
