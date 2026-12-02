@@ -124,10 +124,13 @@ check_status() {
 # has exactly one « Zone sensible » mention, written « · Zone sensible : non · »
 # (pull request template). After read_paths.
 is_sensitive() {
-  body=$(printf '%s\n' "$pr" | jq -r '.body // ""')
-  if [ -n "$SENSITIVE_PATHS" ] &&
-    ! printf '%s\n' "$paths" | grep -qE "$SENSITIVE_PATHS" &&
-    [ "$(printf '%s\n' "$body" | grep -o 'Zone sensible' | wc -l)" -eq 1 ] &&
+  [ -n "$SENSITIVE_PATHS" ] || return 0
+  # grep answers 1 for « no sensitive file »; 2 (invalid expression) is sensitive.
+  found=0
+  printf '%s\n' "$paths" | grep -qE "$SENSITIVE_PATHS" || found=$?
+  [ "$found" -eq 1 ] || return 0
+  body=$(printf '%s\n' "$pr" | jq -r '.body // ""') || return 0
+  if [ "$(printf '%s\n' "$body" | grep -o 'Zone sensible' | wc -l)" -eq 1 ] &&
     printf '%s\n' "$body" | grep -q '· Zone sensible : non ·'; then
     return 1
   fi
@@ -146,7 +149,9 @@ if [ "$base" = main ]; then
   esac
   read_paths
   check_status
-  zone=$(setting zoneSensible) || decide deny "invalid setting $settings."
+  # zoneSensible absent: « pause », its default.
+  zone=$(setting zoneSensible) || zone=pause
+  case "$zone" in pause | sans-pause | sans-relecture) ;; *) decide deny "invalid zoneSensible in $settings." ;; esac
   if is_sensitive && [ "$zone" != sans-relecture ]; then
     decide ask "the jalon touches a sensitive zone: the porteur's review before main."
   fi

@@ -305,25 +305,54 @@ tete_gm=ticket/012-x
 pr_gm groupe/jalon-1-x oui src/a.js
 verifier "garde : vers le jalon, sans-relecture, permise" 0 garde allow "$fusion_gm"
 
+tete_gm=groupe/jalon-1-x
+reglage_libre jalon pause automatique porteur
+sed "s|^REPO=''$|REPO='test/app'|; s|^SENSITIVE_PATHS=''$|SENSITIVE_PATHS='^(src/paiement/'|" \
+  .claude/hooks/guard-merge.sh >"$gm/guard-invalide.sh" && chmod +x "$gm/guard-invalide.sh"
+pr_gm main non src/a.js
+verifier "garde : vers main, SENSITIVE_PATHS invalide, fichier ordinaire, demandé" 0 garde ask "$squash_gm" "$gm/guard-invalide.sh"
+pr_gm main non src/paiement/carte.js
+verifier "garde : vers main, SENSITIVE_PATHS invalide, sensible (demandé)" 0 garde ask "$squash_gm" "$gm/guard-invalide.sh"
+pr_gm main non src/a.js
+printf '{"niveau":"jalon","fusionJalon":"automatique","fusionMain":"automatique"}\n' >"$gm/home/.config/app/autonomie.json"
+verifier "garde : vers main, zoneSensible absent vaut pause" 0 garde allow "$squash_gm"
+reglage_libre jalon pause automatique ia
+rm -f "$local_gm.verrou"
+verifier "autonomie : settings.local.json seul non verrouillé, non" 1 option envoiGroupe
+touch "$local_gm.verrou"
+rm -f "$gm/home/.config/app/autonomie.json.verrou"
+verifier "autonomie : réglage seul non verrouillé, non" 1 option envoiGroupe
+verrous oui
+
+# Garde des envois : un dépôt avec une branche distante groupe/jalon-1-x.
+git init -q -b ticket/012-x "$gm/projet"
+git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
+git -C "$gm/projet" update-ref refs/remotes/origin/groupe/jalon-1-x HEAD
 envoi_gm="git push origin groupe/jalon-1-x"
 envoi() { garde "$1" "$2" "$gm/guard-groupe.sh"; }
 reglage_libre jalon pause automatique ia
 verifier "garde des envois : groupe/<nom>, envoiGroupe ia, permis" 0 envoi rien "$envoi_gm"
+verifier "garde des envois : branche de groupe inconnue, refusé" 0 envoi deny "git push origin groupe/jalon-2-y"
 verifier "garde des envois : commande sans envoi, rien" 0 envoi rien "git status"
 verifier "garde des envois : envoi d'un ticket, rien" 0 envoi rien "git push -u origin ticket/012-x"
 verifier "garde des envois : -u vers groupe, refusé" 0 envoi deny "git push -u origin groupe/jalon-1-x"
 verifier "garde des envois : sous-branche, refusé" 0 envoi deny "git push origin groupe/a/b"
 verifier "garde des envois : refspec, refusé" 0 envoi deny "git push origin groupe/a:main"
 verifier "garde des envois : deux commandes, refusé" 0 envoi deny "$envoi_gm && echo"
+verifier "garde des envois : deux lignes, refusé" 0 envoi deny "$envoi_gm
+git push origin HEAD:groupe/b"
+verifier "garde des envois : retour chariot, refusé" 0 envoi deny "$envoi_gm$(printf '\r')"
 verifier "garde des envois : guillemets, refusé" 0 envoi deny "git 'push' origin \"groupe/x\"; true"
+for envoi_large in "git push" "git push origin --all" "git push --all" "git push --branches origin" \
+  "git push origin 'refs/heads/*'" "git push origin HEAD:groupe/jalon-1-x"; do
+  verifier "garde des envois : $envoi_large, refusé" 0 envoi deny "$envoi_large"
+done
+verifier "garde des envois : ticket/ cité dans un message, refusé" 0 envoi deny "git commit -qm 'Suivi : ticket/012' && git push"
 verrous non
 verifier "garde des envois : sans verrou, refusé" 0 envoi deny "$envoi_gm"
 verrous oui
 reglage_libre jalon pause automatique porteur
 verifier "garde des envois : envoiGroupe porteur, refusé" 0 envoi deny "$envoi_gm"
-git init -q -b groupe/jalon-1-x "$gm/projet" 2>/dev/null
-verifier "garde des envois : envoi nu depuis groupe/, refusé" 0 envoi deny "git push"
-verifier "garde des envois : envoi d'un ticket depuis groupe/, rien" 0 envoi rien "git push origin ticket/012-x"
 sans_jq_groupe() { printf '{}' | PATH=/nonexistent /bin/sh "$gm/guard-groupe.sh"; }
 verifier "garde des envois : sans jq, refus (code 2)" 2 sans_jq_groupe
 rm -rf "$gm"
