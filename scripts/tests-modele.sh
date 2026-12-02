@@ -154,9 +154,10 @@ SH
 chmod +x "$gm/bin/gh"
 sha_gm=$(printf 'b%.0s' $(seq 1 40))
 fusion_gm="gh pr merge 12 --repo test/app --merge --match-head-commit $sha_gm"
-pr_gm() { # pr_gm <base> <zone sensible oui|non> <fichier> [ancien chemin]
-  jq -n --arg b "$1" --arg z "$2" \
-    '{baseRefName: $b, body: ("## Ticket\n\n[`docs/tickets/012-x.md`] · Fonctionnalités : F-01 · Zone sensible : " + $z + " · Vise : `groupe/jalon-1-x`")}' \
+tete_gm=ticket/012-x
+pr_gm() { # pr_gm <base> <zone sensible oui|non> <fichier> [ancien chemin] ; tête : $tete_gm
+  jq -n --arg b "$1" --arg z "$2" --arg h "$tete_gm" \
+    '{baseRefName: $b, headRefName: $h, body:("## Ticket\n\n[`docs/tickets/012-x.md`] · Fonctionnalités : F-01 · Zone sensible : " + $z + " · Vise : `groupe/jalon-1-x`")}' \
     >"$gm/pr.json"
   jq -n --arg f "$3" --arg a "${4:-}" \
     '[{filename: $f} + (if $a == "" then {} else {previous_filename: $a, status: "renamed"} end)]' >"$gm/fichiers.json"
@@ -168,7 +169,7 @@ reglage_gm() { # reglage_gm <niveau> <zoneSensible> <fusionJalon>
 garde() { # garde <décision attendue | rien> <commande> [hook]
   local sortie decision
   sortie=$(jq -n --arg c "$2" '{tool_input: {command: $c}}' |
-    GM_DIR="$gm" HOME="$gm/home" PATH="$gm/bin:$PATH" "${3:-$gm/guard-merge.sh}") || return 1
+    GM_DIR="$gm" HOME="$gm/home" PATH="$gm/bin:$PATH" CLAUDE_PROJECT_DIR="$gm/projet" "${3:-$gm/guard-merge.sh}") || return 1
   decision=$(printf '%s' "$sortie" | jq -r '.hookSpecificOutput.permissionDecision // "rien"' 2>/dev/null || echo rien)
   [ -n "$sortie" ] || decision=rien
   [ "$decision" = "$1" ]
@@ -225,11 +226,140 @@ reglage_gm jalon pause partout
 verifier "garde : réglage invalide refusé" 0 garde deny "$fusion_gm"
 rm -f "$gm/home/.config/app/autonomie.json"
 verifier "garde : sans réglage, demandé" 0 garde ask "$fusion_gm"
+
+# Profil libre (méthode 1.7.0) : fusionMain, envoiGroupe, sans-relecture.
+# lsattr est simulé : un fichier compte pour verrouillé si <fichier>.verrou existe.
+cp .claude/hooks/autonomie.sh "$gm/autonomie.sh"
+cp .claude/hooks/guard-groupe.sh "$gm/guard-groupe.sh" && chmod +x "$gm/guard-groupe.sh"
+mkdir -p "$gm/projet/.claude"
+local_gm="$gm/projet/.claude/settings.local.json"
+printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
+cat >"$gm/bin/lsattr" <<'SH'
+#!/bin/sh
+if [ -e "$2.verrou" ]; then echo "----i---------e------- $2"; else echo "--------------e------- $2"; fi
+SH
+chmod +x "$gm/bin/lsattr"
+reglage_libre() { # reglage_libre <niveau> <zoneSensible> <fusionMain> <envoiGroupe>
+  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"automatique","fusionMain":"%s","envoiGroupe":"%s"}\n' \
+    "$1" "$2" "$3" "$4" >"$gm/home/.config/app/autonomie.json"
+}
+verrous() { # verrous oui|non
+  if [ "$1" = oui ]; then
+    touch "$gm/home/.config/app/autonomie.json.verrou" "$local_gm.verrou"
+  else
+    rm -f "$gm/home/.config/app/autonomie.json.verrou" "$local_gm.verrou"
+  fi
+}
+option() { # option <fusionMain|envoiGroupe> [app]
+  HOME="$gm/home" PATH="$gm/bin:$PATH" sh "$gm/autonomie.sh" "$1" "$gm/projet" "${2:-app}"
+}
+reglage_libre jalon pause automatique ia
+verifier "autonomie : sans verrou, non" 1 option fusionMain
+verrous oui
+verifier "autonomie : fusionMain, verrouillé, oui" 0 option fusionMain
+verifier "autonomie : envoiGroupe, verrouillé, oui" 0 option envoiGroupe
+verifier "autonomie : nom d'app invalide, non" 1 option fusionMain ../app
+verifier "autonomie : option inconnue, non" 1 option autre
+printf '{"sandbox":{"enabled":true}}\n' >"$local_gm"
+verifier "autonomie : profil libre absent, non" 1 option envoiGroupe
+printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
+reglage_libre ticket pause automatique porteur
+verifier "autonomie : fusionMain sans niveau jalon, non" 1 option fusionMain
+verifier "autonomie : envoiGroupe porteur, non" 1 option envoiGroupe
+printf '{' >"$gm/home/.config/app/autonomie.json"
+verifier "autonomie : réglage cassé, non" 1 option fusionMain
+
+squash_gm="gh pr merge 12 --repo test/app --squash --match-head-commit $sha_gm"
+reglage_libre jalon pause automatique porteur
+tete_gm=groupe/jalon-1-x
+pr_gm main non src/a.js
+statut_gm success
+verifier "garde : vers main, fusionMain automatique, permise" 0 garde allow "$squash_gm"
+verifier "garde : vers main, --merge toujours refusé" 0 garde deny "$fusion_gm"
+verrous non
+verifier "garde : vers main, sans verrou, demandé" 0 garde ask "$squash_gm"
+verrous oui
+printf '{"sandbox":{"enabled":true}}\n' >"$local_gm"
+verifier "garde : vers main, profil libre absent, demandé" 0 garde ask "$squash_gm"
+printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
+reglage_libre jalon pause manuelle porteur
+verifier "garde : vers main, fusionMain manuelle, demandé" 0 garde ask "$squash_gm"
+reglage_libre jalon pause automatique porteur
+tete_gm=ticket/012-x
+pr_gm main non src/a.js
+verifier "garde : vers main depuis un ticket, demandé" 0 garde ask "$squash_gm"
+tete_gm=groupe/jalon-1-x
+statut_gm failure
+pr_gm main non src/a.js
+verifier "garde : vers main, CI locale rouge, demandé" 0 garde ask "$squash_gm"
+statut_gm success
+pr_gm main non .claude/settings.json
+verifier "garde : vers main, garde-fou modifié, demandé" 0 garde ask "$squash_gm"
+pr_gm main non src/paiement/carte.js
+verifier "garde : vers main, jalon sensible, demandé" 0 garde ask "$squash_gm"
+pr_gm main oui src/a.js
+verifier "garde : vers main, zone sensible annoncée, demandé" 0 garde ask "$squash_gm"
+reglage_libre jalon sans-relecture automatique porteur
+verifier "garde : vers main, sans-relecture, permise" 0 garde allow "$squash_gm"
+tete_gm=ticket/012-x
+pr_gm groupe/jalon-1-x oui src/a.js
+verifier "garde : vers le jalon, sans-relecture, permise" 0 garde allow "$fusion_gm"
+
+tete_gm=groupe/jalon-1-x
+reglage_libre jalon pause automatique porteur
+sed "s|^REPO=''$|REPO='test/app'|; s|^SENSITIVE_PATHS=''$|SENSITIVE_PATHS='^(src/paiement/'|" \
+  .claude/hooks/guard-merge.sh >"$gm/guard-invalide.sh" && chmod +x "$gm/guard-invalide.sh"
+pr_gm main non src/a.js
+verifier "garde : vers main, SENSITIVE_PATHS invalide, fichier ordinaire, demandé" 0 garde ask "$squash_gm" "$gm/guard-invalide.sh"
+pr_gm main non src/paiement/carte.js
+verifier "garde : vers main, SENSITIVE_PATHS invalide, sensible (demandé)" 0 garde ask "$squash_gm" "$gm/guard-invalide.sh"
+pr_gm main non src/a.js
+printf '{"niveau":"jalon","fusionJalon":"automatique","fusionMain":"automatique"}\n' >"$gm/home/.config/app/autonomie.json"
+verifier "garde : vers main, zoneSensible absent vaut pause" 0 garde allow "$squash_gm"
+reglage_libre jalon pause automatique ia
+rm -f "$local_gm.verrou"
+verifier "autonomie : settings.local.json seul non verrouillé, non" 1 option envoiGroupe
+touch "$local_gm.verrou"
+rm -f "$gm/home/.config/app/autonomie.json.verrou"
+verifier "autonomie : réglage seul non verrouillé, non" 1 option envoiGroupe
+verrous oui
+
+# Garde des envois : un dépôt avec une branche distante groupe/jalon-1-x.
+git init -q -b ticket/012-x "$gm/projet"
+git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
+git -C "$gm/projet" update-ref refs/remotes/origin/groupe/jalon-1-x HEAD
+envoi_gm="git push origin groupe/jalon-1-x"
+envoi() { garde "$1" "$2" "$gm/guard-groupe.sh"; }
+reglage_libre jalon pause automatique ia
+verifier "garde des envois : groupe/<nom>, envoiGroupe ia, permis" 0 envoi rien "$envoi_gm"
+verifier "garde des envois : branche de groupe inconnue, refusé" 0 envoi deny "git push origin groupe/jalon-2-y"
+verifier "garde des envois : commande sans envoi, rien" 0 envoi rien "git status"
+verifier "garde des envois : envoi d'un ticket, rien" 0 envoi rien "git push -u origin ticket/012-x"
+verifier "garde des envois : -u vers groupe, refusé" 0 envoi deny "git push -u origin groupe/jalon-1-x"
+verifier "garde des envois : sous-branche, refusé" 0 envoi deny "git push origin groupe/a/b"
+verifier "garde des envois : refspec, refusé" 0 envoi deny "git push origin groupe/a:main"
+verifier "garde des envois : deux commandes, refusé" 0 envoi deny "$envoi_gm && echo"
+verifier "garde des envois : deux lignes, refusé" 0 envoi deny "$envoi_gm
+git push origin HEAD:groupe/b"
+verifier "garde des envois : retour chariot, refusé" 0 envoi deny "$envoi_gm$(printf '\r')"
+verifier "garde des envois : guillemets, refusé" 0 envoi deny "git 'push' origin \"groupe/x\"; true"
+for envoi_large in "git push" "git push origin --all" "git push --all" "git push --branches origin" \
+  "git push origin 'refs/heads/*'" "git push origin HEAD:groupe/jalon-1-x"; do
+  verifier "garde des envois : $envoi_large, refusé" 0 envoi deny "$envoi_large"
+done
+verifier "garde des envois : ticket/ cité dans un message, refusé" 0 envoi deny "git commit -qm 'Suivi : ticket/012' && git push"
+verrous non
+verifier "garde des envois : sans verrou, refusé" 0 envoi deny "$envoi_gm"
+verrous oui
+reglage_libre jalon pause automatique porteur
+verifier "garde des envois : envoiGroupe porteur, refusé" 0 envoi deny "$envoi_gm"
+sans_jq_groupe() { printf '{}' | PATH=/nonexistent /bin/sh "$gm/guard-groupe.sh"; }
+verifier "garde des envois : sans jq, refus (code 2)" 2 sans_jq_groupe
 rm -rf "$gm"
 
 # Réglages de Claude Code : JSON valide
 verifier ".claude/settings.json valide" 0 jq empty .claude/settings.json
-for profil in strict moyen ultra; do
+for profil in strict moyen ultra libre; do
   verifier "profil $profil : JSON valide" 0 jq empty ".claude/permissions/$profil.json"
 done
 merge_non_permis() { ! jq -e '.permissions.allow[] | select(test("gh pr merge"))' .claude/settings.json; }
@@ -238,7 +368,19 @@ garde_branchee() { jq -e '[.hooks.PreToolUse[].hooks[].command] | any(test("guar
 verifier "settings.json : garde des fusions branchée" 0 garde_branchee
 refuse() { jq -e --arg r "$2" '.permissions.deny | index($r)' "$1"; }
 verifier "settings.json : push vers une autre branche refusé (refspec)" 0 refuse .claude/settings.json "Bash(git push *:*)"
-verifier "settings.json : push vers une branche de groupe refusé" 0 refuse .claude/settings.json "Bash(git push *groupe/*)"
+for profil in strict moyen ultra; do
+  verifier "profil $profil : push vers une branche de groupe refusé" 0 refuse ".claude/permissions/$profil.json" "Bash(git push *groupe/*)"
+done
+for hook in block-secrets.sh guard-merge.sh guard-groupe.sh; do
+  verifier "hook $hook exécutable" 0 test -x ".claude/hooks/$hook"
+done
+groupe_branchee() { jq -e '[.hooks.PreToolUse[].hooks[].command] | any(test("guard-groupe.sh"))' .claude/settings.json; }
+verifier "settings.json : garde des envois branchée" 0 groupe_branchee
+libre_hors_bac() { jq -e '.sandbox.enabled == false' .claude/permissions/libre.json; }
+verifier "profil libre : hors du bac à sable" 0 libre_hors_bac
+for interdit in "Bash(gh auth *)" "Bash(*GH_TOKEN*)" "Bash(sudo *)" "Bash(gh pr *--body-file*)" "Bash(curl *)"; do
+  verifier "profil libre : $interdit refusé" 0 refuse .claude/permissions/libre.json "$interdit"
+done
 sans_sed() { ! jq -e '.permissions.allow[] | select(startswith("Bash(sed"))' .claude/permissions/moyen.json; }
 verifier "profil moyen : pas de sed (e, w)" 0 sans_sed
 exclusions_gh() { jq -e '.sandbox.excludedCommands | all(startswith("gh pr "))' .claude/permissions/ultra.json; }

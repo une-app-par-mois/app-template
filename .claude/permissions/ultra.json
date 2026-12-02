@@ -4,6 +4,7 @@
       "Bash(*)"
     ],
     "deny": [
+      "Bash(git push *groupe/*)",
       "Bash(curl *)",
       "Bash(curl)",
       "Bash(*| curl*)",

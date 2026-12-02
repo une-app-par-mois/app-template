@@ -1,5 +1,8 @@
 {
   "permissions": {
+    "deny": [
+      "Bash(git push *groupe/*)"
+    ],
     "allow": [
       "Bash(ls *)",
       "Bash(ls)",
