@@ -394,14 +394,32 @@ done
 # gardée) : une option est refusée, un mot qui la contient sans en commencer
 # passe (un chemin -Repos-…, -Fix, -Base). Report du ticket 050 de
 # pixel-atelier.
+correspond() { # correspond <commande> <motif> : * = tout texte, le reste à la lettre
+  local cmd=$1 motif=$2 debut fin milieu morceau
+  if [[ $motif != *'*'* ]]; then [[ $cmd == "$motif" ]]; return; fi
+  debut=${motif%%'*'*}
+  fin=${motif##*'*'}
+  [[ $cmd == "$debut"* ]] || return 1
+  cmd=${cmd:${#debut}}
+  milieu=${motif#*'*'}
+  milieu=${milieu%'*'*}
+  while [[ $milieu == *'*'* || -n $milieu ]]; do
+    if [[ $milieu == *'*'* ]]; then morceau=${milieu%%'*'*}; milieu=${milieu#*'*'}; else morceau=$milieu; milieu=; fi
+    [[ -z $morceau ]] && continue
+    [[ $cmd == *"$morceau"* ]] || return 1
+    cmd=${cmd#*"$morceau"}
+  done
+  [[ $cmd == *"$fin" ]]
+}
 refuse_par() { # refuse_par <fichier de profil> <commande> : 0 si une règle la refuse
   local regle motif
+  # En base64 : une règle qui contient un saut de ligne reste entière.
   while IFS= read -r regle; do
+    regle=$(printf '%s' "$regle" | base64 -d)
     motif=${regle#Bash(}
     motif=${motif%)}
-    # shellcheck disable=SC2053 # motif glob voulu
-    [[ "$2" == $motif ]] && return 0
-  done < <(jq -r '.permissions.deny[] | select(startswith("Bash("))' .claude/settings.json "$1")
+    correspond "$2" "$motif" && return 0
+  done < <(jq -r '.permissions.deny[] | select(startswith("Bash(")) | @base64' .claude/settings.json "$1")
   return 1
 }
 passe_par() { ! refuse_par "$@"; }
@@ -417,9 +435,44 @@ for profil in ultra libre; do
     "gh pr create --title T -F corps.md" "gh pr create --title T -Fcorps.md" "gh pr edit 12 \"-F\" corps.md" \
     "gh pr comment 12 '-F' ~/.ssh/id_ed25519" "gh pr review 12 --comment -Fcle.pem" \
     "gh pr -R autre/depot create --title T" "gh pr --repo=autre/depot edit 12 --base main" \
-    "gh pr edit -B main 12" "gh pr edit 12 -Bmain" "gh pr edit 12 '-B' main"; do
+    "gh pr edit -B main 12" "gh pr edit 12 -Bmain" "gh pr edit 12 '-B' main" \
+    "gh pr review 12 -cFcle.pem" "gh pr create --title T '-F' x" "gh pr edit 12 \"-R\" autre/depot" \
+    "gh pr edit 12 '-R' autre/depot" "gh pr create --title T \"-R\" autre/depot" "gh pr edit 12 \"-B\" main" \
+    "gh pr \"-R\" autre/depot create" "gh pr '-R' autre/depot create" \
+    "gh pr create --title T -dR autre/depot" "gh pr create --title T -fRautre/depot" \
+    "gh pr create --title T -dFcorps.md" "gh pr create -wR autre/depot" \
+    "gh pr new --title T -R autre/depot" "GH_REPO=autre/depot gh pr create --title T" \
+    "GH_HOST=exemple.com gh pr create --title T" "gh pr comment 12 -R autre/depot --body b" \
+    "gh pr review 12 --repo autre/depot --approve" "gh pr comment 12 '-R' autre/depot"; do
     verifier "profil $profil : $cmd refusé" 0 refuse_par "$f" "$cmd"
   done
+  # Une tabulation, une continuation de ligne ou une barre oblique inverse
+  # devant l'option (bash retire « \ » : gh reçoit -R).
+  for cmd in "gh pr create --title T$(printf '\t')-R autre/depot" \
+    "gh pr create --title T \\
+-R autre/depot" "gh pr create --title T \\-R autre/depot" \
+    "gh pr edit 12 --body x$(printf '\t')-Bmain"; do
+    verifier "profil $profil : séparateur inhabituel devant l'option refusé" 0 refuse_par "$f" "$cmd"
+  done
+  # Chaque forme d'option refusée par sa propre règle : en tête, après une
+  # espace, entre guillemets doubles ou simples (prouvé par mutation).
+  for paire in "create 12 d" "create 12 f" "create 12 w" "review 12 a" "review 12 c" \
+    "review 12 r" "review 12 R" "comment 12 e" "comment 12 w" "comment 12 R"; do
+    read -r sous num opt <<< "$paire"
+    for cmd in "gh pr $sous -$opt $num" "gh pr $sous $num -$opt" "gh pr $sous $num \"-$opt\"" \
+      "gh pr $sous $num '-$opt'"; do
+      verifier "profil $profil : $cmd refusé" 0 refuse_par "$f" "$cmd"
+    done
+  done
+  for cmd in "gh pr comment 12 --repo autre/depot" "gh pr merge 12 --admin" \
+    "gh pr merge 12 --delete-branch" "gh pr merge 12 -d" "gh pr edit 12 --base main" \
+    "gh pr view 12
+--json title"; do
+    verifier "profil $profil : $cmd refusé" 0 refuse_par "$f" "$cmd"
+  done
+  # Les formes longues restent permises.
+  verifier "profil $profil : --draft --fill permis" 0 passe_par "$f" \
+    "gh pr create --draft --fill --base groupe/jalon-1-x --head ticket/012-x"
 done
 
 if [ "$echecs" -gt 0 ]; then
