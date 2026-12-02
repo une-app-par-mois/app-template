@@ -385,9 +385,41 @@ sans_sed() { ! jq -e '.permissions.allow[] | select(startswith("Bash(sed"))' .cl
 verifier "profil moyen : pas de sed (e, w)" 0 sans_sed
 exclusions_gh() { jq -e '.sandbox.excludedCommands | all(startswith("gh pr "))' .claude/permissions/ultra.json; }
 verifier "profil ultra : seuls des gh pr sortent du bac à sable" 0 exclusions_gh
-for interdit in "Bash(gh pr *--body-file*)" "Bash(gh pr * -F *)" "Bash(gh pr create *--repo*)" "Bash(gh pr create *-R *)" \
-  "Bash(gh pr edit *--repo*)" "Bash(gh pr edit *-R *)" 'Bash(gh pr *$(*)' 'Bash(gh pr *`*)' 'Bash(gh pr *<(*)'; do
+for interdit in "Bash(gh pr *--body-file*)" "Bash(gh pr create *--repo*)" "Bash(gh pr edit *--repo*)" \
+  'Bash(gh pr *$(*)' 'Bash(gh pr *`*)' 'Bash(gh pr *<(*)'; do
   verifier "profil ultra : $interdit refusé" 0 refuse .claude/permissions/ultra.json "$interdit"
+done
+
+# Règles de refus de gh pr lues comme Claude Code (* = tout texte, casse
+# gardée) : une option est refusée, un mot qui la contient sans en commencer
+# passe (un chemin -Repos-…, -Fix, -Base). Report du ticket 050 de
+# pixel-atelier.
+refuse_par() { # refuse_par <fichier de profil> <commande> : 0 si une règle la refuse
+  local regle motif
+  while IFS= read -r regle; do
+    motif=${regle#Bash(}
+    motif=${motif%)}
+    # shellcheck disable=SC2053 # motif glob voulu
+    [[ "$2" == $motif ]] && return 0
+  done < <(jq -r '.permissions.deny[] | select(startswith("Bash("))' .claude/settings.json "$1")
+  return 1
+}
+passe_par() { ! refuse_par "$@"; }
+corps=/tmp/claude-1000/-home-u-Repos-perso-Fix-Base/pr.md
+for profil in ultra libre; do
+  f=".claude/permissions/$profil.json"
+  verifier "profil $profil : chemin contenant -R, -F, -B permis" 0 passe_par "$f" \
+    "gh pr create --base groupe/jalon-1-x --head ticket/012-x --title T --body $corps"
+  verifier "profil $profil : edit d'un chemin contenant -B permis" 0 passe_par "$f" \
+    "gh pr edit 12 --title T --body $corps"
+  for cmd in "gh pr create --title T -R autre/depot" "gh pr create -Rautre/depot --title T" \
+    "gh pr edit -R autre/depot 12" "gh pr edit 12 -Rautre/depot" "gh pr create --title T '-R' autre/depot" \
+    "gh pr create --title T -F corps.md" "gh pr create --title T -Fcorps.md" "gh pr edit 12 \"-F\" corps.md" \
+    "gh pr comment 12 '-F' ~/.ssh/id_ed25519" "gh pr review 12 --comment -Fcle.pem" \
+    "gh pr -R autre/depot create --title T" "gh pr --repo=autre/depot edit 12 --base main" \
+    "gh pr edit -B main 12" "gh pr edit 12 -Bmain" "gh pr edit 12 '-B' main"; do
+    verifier "profil $profil : $cmd refusé" 0 refuse_par "$f" "$cmd"
+  done
 done
 
 if [ "$echecs" -gt 0 ]; then
