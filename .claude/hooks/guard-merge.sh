@@ -6,12 +6,16 @@
 #   - the only accepted form is
 #       gh pr merge <n> --repo <REPO> --merge|--squash --match-head-commit <40-hex sha>
 #     anything else is refused (text quoting a merge goes through a file);
-#   - into main: --squash, always asked; --merge refused;
+#   - into main: --squash; --merge refused; asked, unless the « libre » profile
+#     option fusionMain « automatique » holds (autonomie.sh: niveau « jalon »,
+#     profile in place, files locked), the head is a groupe/* branch, the PR
+#     touches no guard file, ci-local is green on the exact commit and — for a
+#     sensitive jalon — zoneSensible « sans-relecture »;
 #   - into groupe/*: --merge; allowed only when the porteur's setting
 #     (~/.config/<app>/autonomie.json, outside the repository)
 #     says niveau « jalon » and fusionJalon « automatique », the ci-local status of
 #     the exact commit is green, the PR touches no guard file, and — for a sensitive
-#     PR — zoneSensible « sans-pause »; else asked;
+#     PR — zoneSensible « sans-pause » or « sans-relecture »; else asked;
 #   - unreadable PR, status or invalid setting, or any unexpected stop: refused.
 # Input: the call's JSON on stdin. Output: the decision as JSON.
 set -euf
@@ -84,14 +88,69 @@ number=$(printf '%s\n' "$command" | sed -E 's/^gh pr merge ([0-9]+) .*/\1/')
 method=$(printf '%s\n' "$command" | sed -E 's/.* --(merge|squash) .*/\1/')
 sha=$(printf '%s\n' "$command" | sed -E 's/.* --match-head-commit ([0-9a-f]{40})$/\1/')
 
-pr=$(gh pr view "$number" --repo "$REPO" --json baseRefName,body 2>/dev/null) ||
+pr=$(gh pr view "$number" --repo "$REPO" --json baseRefName,headRefName,body 2>/dev/null) ||
   decide deny "unreadable PR."
 base=$(printf '%s\n' "$pr" | jq -r '.baseRefName // empty' 2>/dev/null) || decide deny "unreadable PR."
 [ -n "$base" ] || decide deny "unreadable PR base branch."
 
+settings="$HOME/.config/$app/autonomie.json"
+setting() {
+  jq -er --arg k "$1" '.[$k] | strings' "$settings" 2>/dev/null
+}
+# Every path the PR touches, old names of renamed files included (gh pr view
+# only gives the new one, so a guard moved out of .claude/ would go unseen).
+read_paths() {
+  files=$(gh api "repos/$REPO/pulls/$number/files" --paginate 2>/dev/null) || decide deny "unreadable PR files."
+  paths=$(printf '%s\n' "$files" | jq -r '.[] | .filename, (.previous_filename // empty)' 2>/dev/null) ||
+    decide deny "unreadable PR files."
+  [ -n "$paths" ] || decide deny "unreadable PR files."
+  # A PR that changes the guards is never merged alone.
+  # The files API stops at 3000 files: a longer list is not trusted.
+  [ "$(printf '%s\n' "$paths" | grep -c .)" -lt 3000 ] || decide ask "3000 files or more: the porteur's approval."
+  guards='^(\.claude/|\.github/|scripts/|\.husky/|(.*/)?package(-lock)?\.json$|\.npmrc$|\.nvmrc$|\.semgrep|\.gitleaks|\.gitignore$|(.*/)?CLAUDE(\.local)?\.md$|\.mcp\.json$|docs/CADRAGE\.md$|LICENSE$|SECURITY\.md$)'
+  if printf '%s\n' "$paths" | grep -qE "$guards"; then
+    decide ask "the PR changes a guard file: the porteur's approval."
+  fi
+}
+# Only a green ci-local status proves the exact commit: with CI on GitHub Actions,
+# a group or jalon branch has no CI of its own, so the merge is asked.
+check_status() {
+  statuses=$(gh api "repos/$REPO/commits/$sha/statuses" 2>/dev/null) || decide ask "ci-local status unreadable."
+  state=$(printf '%s\n' "$statuses" | jq -r '[.[] | select(.context == "ci-local")][0].state // empty' 2>/dev/null) ||
+    decide ask "ci-local status unreadable."
+  [ "$state" = success ] || decide ask "ci-local is not green on $sha."
+}
+# Sensitive unless SENSITIVE_PATHS is filled, no file matches it, and the PR body
+# has exactly one « Zone sensible » mention, written « · Zone sensible : non · »
+# (pull request template). After read_paths.
+is_sensitive() {
+  body=$(printf '%s\n' "$pr" | jq -r '.body // ""')
+  if [ -n "$SENSITIVE_PATHS" ] &&
+    ! printf '%s\n' "$paths" | grep -qE "$SENSITIVE_PATHS" &&
+    [ "$(printf '%s\n' "$body" | grep -o 'Zone sensible' | wc -l)" -eq 1 ] &&
+    printf '%s\n' "$body" | grep -q '· Zone sensible : non ·'; then
+    return 1
+  fi
+  return 0
+}
+
 if [ "$base" = main ]; then
   [ "$method" = squash ] || decide deny "into main, merges use --squash."
-  decide ask "merge into main: always the porteur's approval."
+  # The « libre » profile's option (méthode 1.7.0), checked by autonomie.sh.
+  sh "$(dirname "$0")/autonomie.sh" fusionMain "${CLAUDE_PROJECT_DIR:-}" "$app" 2>/dev/null ||
+    decide ask "merge into main: the porteur's approval (fusionMain « automatique » not chosen, or its files not locked)."
+  head_ref=$(printf '%s\n' "$pr" | jq -r '.headRefName // empty' 2>/dev/null) || decide deny "unreadable PR head branch."
+  case "$head_ref" in
+    groupe/?*) ;;
+    *) decide ask "into main, only a group or jalon branch merges without the porteur." ;;
+  esac
+  read_paths
+  check_status
+  zone=$(setting zoneSensible) || decide deny "invalid setting $settings."
+  if is_sensitive && [ "$zone" != sans-relecture ]; then
+    decide ask "the jalon touches a sensitive zone: the porteur's review before main."
+  fi
+  decide allow "automatic merge of $head_ref into main (fusionMain « automatique »)."
 fi
 case "$base" in
   groupe/*) ;;
@@ -99,54 +158,20 @@ case "$base" in
 esac
 [ "$method" = merge ] || decide deny "into a group or jalon branch, commits are kept (--merge)."
 
-settings="$HOME/.config/$app/autonomie.json"
 [ -e "$settings" ] || decide ask "merge into the jalon: the porteur's approval (no autonomous mode set)."
-setting() {
-  jq -er --arg k "$1" '.[$k] | strings' "$settings" 2>/dev/null
-}
 niveau=$(setting niveau) || decide deny "invalid setting $settings."
 zone=$(setting zoneSensible) || decide deny "invalid setting $settings."
 fusion=$(setting fusionJalon) || decide deny "invalid setting $settings."
 case "$niveau" in manuel | ticket | jalon) ;; *) decide deny "invalid niveau in $settings." ;; esac
-case "$zone" in pause | sans-pause) ;; *) decide deny "invalid zoneSensible in $settings." ;; esac
+case "$zone" in pause | sans-pause | sans-relecture) ;; *) decide deny "invalid zoneSensible in $settings." ;; esac
 case "$fusion" in manuelle | automatique) ;; *) decide deny "invalid fusionJalon in $settings." ;; esac
 
 [ "$niveau" = jalon ] && [ "$fusion" = automatique ] ||
   decide ask "merge into the jalon: the porteur's approval (autonomous merge not chosen)."
 
-# Every path the PR touches, old names of renamed files included (gh pr view
-# only gives the new one, so a guard moved out of .claude/ would go unseen).
-files=$(gh api "repos/$REPO/pulls/$number/files" --paginate 2>/dev/null) || decide deny "unreadable PR files."
-paths=$(printf '%s\n' "$files" | jq -r '.[] | .filename, (.previous_filename // empty)' 2>/dev/null) ||
-  decide deny "unreadable PR files."
-[ -n "$paths" ] || decide deny "unreadable PR files."
-# A PR that changes the guards is never merged alone.
-# The files API stops at 3000 files: a longer list is not trusted.
-[ "$(printf '%s\n' "$paths" | grep -c .)" -lt 3000 ] || decide ask "3000 files or more: the porteur's approval."
-guards='^(\.claude/|\.github/|scripts/|\.husky/|(.*/)?package(-lock)?\.json$|\.npmrc$|\.nvmrc$|\.semgrep|\.gitleaks|\.gitignore$|(.*/)?CLAUDE(\.local)?\.md$|\.mcp\.json$|docs/CADRAGE\.md$|LICENSE$|SECURITY\.md$)'
-if printf '%s\n' "$paths" | grep -qE "$guards"; then
-  decide ask "the PR changes a guard file: the porteur's approval."
-fi
-
-# Only a green ci-local status proves the exact commit: with CI on GitHub Actions,
-# a group or jalon branch has no CI of its own, so the merge is asked.
-statuses=$(gh api "repos/$REPO/commits/$sha/statuses" 2>/dev/null) || decide ask "ci-local status unreadable."
-state=$(printf '%s\n' "$statuses" | jq -r '[.[] | select(.context == "ci-local")][0].state // empty' 2>/dev/null) ||
-  decide ask "ci-local status unreadable."
-[ "$state" = success ] || decide ask "ci-local is not green on $sha."
-
-# Sensitive unless SENSITIVE_PATHS is filled, no file matches it, and the PR body
-# has exactly one « Zone sensible » mention, written « · Zone sensible : non · »
-# (pull request template).
-body=$(printf '%s\n' "$pr" | jq -r '.body // ""')
-sensitive=yes
-if [ -n "$SENSITIVE_PATHS" ] &&
-  ! printf '%s\n' "$paths" | grep -qE "$SENSITIVE_PATHS" &&
-  [ "$(printf '%s\n' "$body" | grep -o 'Zone sensible' | wc -l)" -eq 1 ] &&
-  printf '%s\n' "$body" | grep -q '· Zone sensible : non ·'; then
-  sensitive=no
-fi
-if [ "$sensitive" = yes ] && [ "$zone" != sans-pause ]; then
+read_paths
+check_status
+if is_sensitive && [ "$zone" = pause ]; then
   decide ask "sensitive zone: the porteur's line-by-line review before merging."
 fi
 
