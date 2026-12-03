@@ -470,6 +470,26 @@ for profil in ultra libre; do
 --json title"; do
     verifier "profil $profil : $cmd refusé" 0 refuse_par "$f" "$cmd"
   done
+  # Liste fermée des sous-commandes de gh pr (report du ticket 053 de
+  # pixel-atelier) : chaque sous-commande hors de view, list, status, checks,
+  # diff, create, edit, merge, comment et review refusée par sa règle ; co
+  # (nom donné par gh à pr checkout) et toute option avant la sous-commande
+  # refusés ; comment et review sans approbation ni retouche d'un commentaire.
+  for cmd in "gh pr checkout 12" "gh pr close 12" "gh pr reopen 12" "gh pr ready 12" \
+    "gh pr lock 12" "gh pr unlock 12" "gh pr update-branch 12" "gh pr revert 12" \
+    "gh co 12" "gh co" "gh -R autre/depot pr comment 12 --body b" \
+    "gh --repo autre/depot pr review 12 --comment --body b" \
+    "gh \"-R\" autre/depot pr close 1" "gh '-R' autre/depot pr close 1" \
+    "gh pr review 12 --approve" "gh pr review 12 --body b --approve" \
+    "gh pr comment 12 --edit-last --body b" "gh pr comment 12 --delete-last" \
+    "gh pr comment 12 --delete-last --yes" "gh pr comment 12 --create-if-none --edit-last --body b"; do
+    verifier "profil $profil : $cmd refusé (053)" 0 refuse_par "$f" "$cmd"
+  done
+  for cmd in "gh pr comment 12 --body b" "gh pr review 12 --comment --body b" \
+    "gh pr review 12 --request-changes --body b" "gh pr checks 12" "gh pr status" \
+    "gh codespace list" "gh config get editor"; do
+    verifier "profil $profil : $cmd permis (053)" 0 passe_par "$f" "$cmd"
+  done
   # Les formes longues restent permises.
   verifier "profil $profil : --draft --fill permis" 0 passe_par "$f" \
     "gh pr create --draft --fill --base groupe/jalon-1-x --head ticket/012-x"

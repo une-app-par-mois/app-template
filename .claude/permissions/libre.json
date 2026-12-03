@@ -105,6 +105,9 @@
       "Bash(gh pr review * -R*)",
       "Bash(gh pr review * \"-R*)",
       "Bash(gh pr review * '-R*)",
+      "Bash(gh pr review *--approve*)",
+      "Bash(gh pr comment *--edit-last*)",
+      "Bash(gh pr comment *--delete-last*)",
       "Bash(gh pr *$(*)",
       "Bash(gh pr *`*)",
       "Bash(gh pr *<(*)"
