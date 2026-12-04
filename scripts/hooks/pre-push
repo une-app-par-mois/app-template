@@ -59,7 +59,13 @@ creation_jalon() {
 }
 
 # Git passe sur l'entrée standard : <réf locale> <empreinte> <réf distante> <empreinte>.
-zero=0000000000000000000000000000000000000000
+# Empreinte nulle : que des zéros, de toute longueur (40 en sha1, 64 en sha256).
+nulle() {
+  case "$1" in
+    '' | *[!0]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 lignes=0
 creation_ia=non
 while read -r local_ref local_sha remote_ref remote_sha; do
@@ -73,10 +79,25 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # que le texte de la commande, avant qu'elle tourne : c'est ce contrôle qui
   # compte.
   lignes=$((lignes + 1))
-  [ "$local_sha" != "$zero" ] || refuse "suppression de $remote_ref refusée."
+  ! nulle "$local_sha" || refuse "suppression de $remote_ref refusée."
+  # HEAD comme source (git push origin HEAD) : la branche courante ; détachée, refus.
+  if [ "$local_ref" = HEAD ]; then
+    local_ref=$(git symbolic-ref -q HEAD) || refuse "HEAD détachée envoyée vers $remote_ref : refusé."
+  fi
   [ "$local_ref" = "$remote_ref" ] ||
     refuse "$local_ref part sous un autre nom ($remote_ref) : refusé (remote.origin.push, refspec, push.default)."
-  if [ "$remote_sha" != "$zero" ]; then
+  case "$remote_ref" in
+    refs/tags/*)
+      # Décision du porteur (2026-12-04) : un tag (release.yml part de v*.*.*)
+      # ne part qu'avec NOUVEAU_TAG=1 en préfixe, posé par le porteur : un
+      # push.followTags n'emmène plus un tag local avec un envoi de ticket.
+      # Jamais un tag déplacé, même en avant (merge-base le déréférencerait).
+      nulle "$remote_sha" || refuse "tag $remote_ref déjà sur le dépôt : jamais déplacé."
+      [ "${NOUVEAU_TAG:-}" = "1" ] ||
+        refuse "envoi du tag $remote_ref refusé : le porteur publie un tag avec NOUVEAU_TAG=1 en préfixe."
+      ;;
+  esac
+  if ! nulle "$remote_sha"; then
     git cat-file -e "$remote_sha" 2>/dev/null ||
       refuse "$remote_ref a des commits non récupérés : git fetch, puis renvoyer."
     git merge-base --is-ancestor "$remote_sha" "$local_sha" ||
@@ -84,7 +105,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
   case "$remote_ref" in
     refs/heads/groupe/*)
-      if [ "$remote_sha" = "$zero" ] && [ "${NOUVEAU_GROUPE:-}" != "1" ]; then
+      if nulle "$remote_sha" && [ "${NOUVEAU_GROUPE:-}" != "1" ]; then
         creation_jalon "$remote_ref" "$local_sha" "${2:-}" || exit 1
         creation_ia=oui
       fi
@@ -98,7 +119,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # --- taille des commits envoyés ---
   # pre-commit compte l'index par rapport à HEAD : un --amend, un cherry-pick ou
   # un revert lui échappent. Chaque nouveau commit (hors fusion) est recompté.
-  if [ "$remote_sha" = "$zero" ]; then
+  if nulle "$remote_sha"; then
     nouveaux=$(git rev-list --no-merges "$local_sha" --not --remotes)
   else
     nouveaux=$(git rev-list --no-merges "$remote_sha..$local_sha")

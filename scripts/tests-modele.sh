@@ -339,6 +339,7 @@ verrous oui
 git init -q -b ticket/012-x "$gm/projet"
 git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
 git -C "$gm/projet" update-ref refs/remotes/origin/groupe/jalon-1-x HEAD
+git -C "$gm/projet" config core.hooksPath scripts/hooks # comme scripts/setup-hooks.sh
 envoi_gm="git push origin groupe/jalon-1-x"
 envoi() { garde "$1" "$2" "$gm/guard-groupe.sh"; }
 reglage_libre jalon pause automatique ia
@@ -429,6 +430,15 @@ cree_nulle_part() { GM_CWD="$gm/nulle-part" cree "$@"; }
 verifier "création de jalon : depuis un autre dossier, refusée" 0 cree_ailleurs deny jalon-2-avatar
 verifier "création de jalon : dossier courant inexistant, refusée" 0 cree_nulle_part deny jalon-2-avatar
 verifier "garde des envois : depuis un autre dossier, refusé" 0 envoi_ailleurs deny "git $(printf 'pu%s' sh) origin groupe/jalon-6-existe"
+# Seconde revue du report 1.9.0 (point 7) : un ticket aussi part de la racine,
+# hooks branchés : un autre clone n'a pas de pre-push (core.hooksPath est local).
+verifier "garde des envois : ticket depuis un autre dossier, refusé" 0 envoi_ailleurs deny "git $(printf 'pu%s' sh) -u origin ticket/012-x"
+gp config --unset core.hooksPath
+verifier "garde des envois : ticket sans hooks branchés, refusé" 0 envoi deny "git $(printf 'pu%s' sh) -u origin ticket/012-x"
+gp config core.hooksPath "$gm/ailleurs"
+verifier "garde des envois : ticket, hooks branchés ailleurs, refusé" 0 envoi deny "git $(printf 'pu%s' sh) origin ticket/012-x"
+gp config core.hooksPath scripts/hooks
+verifier "garde des envois : ticket depuis la racine, hooks branchés, rien" 0 envoi rien "git $(printf 'pu%s' sh) origin ticket/012-x"
 creation_message() { # la garde donne la forme de création quand la branche n'existe pas
   jq -n --arg c "git $(printf 'pu%s' sh) origin groupe/jalon-7-x" --arg d "$gm/projet" '{tool_input: {command: $c}, cwd: $d}' |
     HOME="$gm/home" PATH="$gm/bin:$PATH" CLAUDE_PROJECT_DIR="$gm/projet" "$gm/guard-groupe.sh" |
@@ -453,7 +463,7 @@ envoie() { # envoie [VAR=valeur…] -- <arguments de l'envoi…>
   local vars=()
   while [ "$1" != -- ]; do vars+=("$1"); shift; done
   shift
-  env -u NOUVEAU_GROUPE HOME="$gm/home" PATH="$gm/bin:$PATH" "${vars[@]}" \
+  env -u NOUVEAU_GROUPE -u NOUVEAU_TAG HOME="$gm/home" PATH="$gm/bin:$PATH" "${vars[@]}" \
     git -C "$gm/projet" "pu""sh" -q "$@"
 }
 sur_github() { git -C "$nu_gm" rev-parse -q --verify "$1" 2>/dev/null; }
@@ -498,6 +508,54 @@ gp branch -q --unset-upstream groupe/jalon-3-plus
 verifier "pre-push : suppression refusée" 1 envoie -- origin ":refs/heads/groupe/jalon-1-ancien"
 verifier "pre-push : envoi forcé refusé" 1 envoie -- origin "+groupe/jalon-1-ancien"
 verifier "pre-push : la branche est intacte" 0 test "$(sur_github refs/heads/groupe/jalon-1-ancien)" = "$plus_gm"
+# Seconde revue du report 1.9.0. Point 1 : un tag déplacé, même en avant, est
+# un envoi forcé (merge-base déréférence le tag).
+gp "pu""sh" -q --no-verify "$nu_gm" "$main_gm:refs/tags/v2.0.0"
+gp tag -f v2.0.0 "$plus_gm" >/dev/null
+verifier "pre-push : tag déplacé en avant refusé" 1 envoie -- -f origin refs/tags/v2.0.0
+verifier "pre-push : tag déplacé, même avec NOUVEAU_TAG=1, refusé" 1 envoie NOUVEAU_TAG=1 -- -f origin refs/tags/v2.0.0
+verifier "pre-push : le tag est intact" 0 test "$(sur_github refs/tags/v2.0.0)" = "$main_gm"
+verifier "pre-push : suppression d'un tag, même avec NOUVEAU_TAG=1, refusée" 1 envoie NOUVEAU_TAG=1 -- origin :refs/tags/v2.0.0
+verifier "pre-push : le tag n'est pas supprimé" 0 test "$(sur_github refs/tags/v2.0.0)" = "$main_gm"
+# Décision du porteur (2026-12-04) : tout tag est refusé sauf NOUVEAU_TAG=1 en
+# préfixe (le porteur publie ainsi) ; push.followTags n'emmène plus de tag.
+gp tag v2.0.1 "$main_gm"
+verifier "pre-push : tag nouveau sans NOUVEAU_TAG refusé" 1 envoie -- origin refs/tags/v2.0.1
+verifier "pre-push : aucun tag sans NOUVEAU_TAG" 0 absent_de_github refs/tags/v2.0.1
+gp tag -a v2.0.2 -m v2.0.2 "$ancien_gm"
+gp config "pu""sh.followTags" true
+verifier "pre-push : followTags sur un envoi de ticket refusé" 1 envoie -- origin ticket/012-x
+verifier "pre-push : aucun tag après followTags sur un ticket" 0 absent_de_github refs/tags/v2.0.2
+gp config --unset "pu""sh.followTags"
+verifier "pre-push : tag nouveau avec NOUVEAU_TAG=1 permis" 0 envoie NOUVEAU_TAG=1 -- origin refs/tags/v2.0.1
+gp tag -d v2.0.0 v2.0.1 v2.0.2 >/dev/null
+# Point 3 : l'envoi part vers « GitHub » (pushInsteadOf sur lui-même), la
+# lecture vers un autre dépôt dont main est le commit en plus.
+gp config "url.$gm/faux.git.insteadOf" "$nu_gm"
+gp config "url.$nu_gm.$(printf 'pu%s' sh)InsteadOf" "$nu_gm"
+verifier "pre-push : main lu dans un autre dépôt, création refusée" 1 envoie -- -u origin groupe/jalon-3-plus
+verifier "pre-push : aucune branche après la lecture détournée" 0 absent_de_github refs/heads/groupe/jalon-3-plus
+gp config --remove-section "url.$gm/faux.git"
+gp config --remove-section "url.$nu_gm"
+# Point 4 : HEAD comme source part sous le nom de la branche courante.
+verifier "pre-push : origin HEAD sur une branche ticket permis" 0 envoie -- origin HEAD
+verifier "pre-push : la branche ticket est arrivée" 0 test "$(sur_github refs/heads/ticket/012-x)" = "$ancien_gm"
+gp switch -q -c ticket/013-y
+verifier "pre-push : -u origin HEAD sur une nouvelle branche ticket permis" 0 envoie -- -u origin HEAD
+gp switch -q --detach
+verifier "pre-push : HEAD détachée sous un nom de branche, refusée" 1 envoie -- origin HEAD:refs/heads/ticket/014-z
+gp switch -q ticket/012-x
+# Point 6 : une empreinte nulle de 64 caractères (dépôt sha256) est nulle aussi.
+z64=0000000000000000000000000000000000000000000000000000000000000000
+crochet() { (cd "$gm/projet" && HOME="$gm/home" PATH="$gm/bin:$PATH" "$gm/crochets/pre-push" origin "$nu_gm"); }
+suppression_64() { # le hook refuse (code 1) : son message est lu, pas son code (pipefail)
+  local sortie
+  sortie=$(printf 'refs/heads/ticket/a %s refs/heads/ticket/a %s\n' "$z64" "$ancien_gm" | crochet 2>&1) && return 1
+  [[ "$sortie" == *suppression* ]]
+}
+creation_64() { printf 'refs/heads/ticket/a %s refs/heads/ticket/a %s\n' "$ancien_gm" "$z64" | crochet; }
+verifier "pre-push : suppression en 64 zéros refusée comme suppression" 0 suppression_64
+verifier "pre-push : création, empreinte distante de 64 zéros, permise" 0 creation_64
 verrous non
 verifier "pre-push : sans verrou, création refusée" 1 envoie -- -u origin groupe/jalon-2-avatar
 verrous oui
@@ -833,6 +891,7 @@ verifier "pre-commit : index illisible, commit refusé" 1 env GIT_CEILING_DIRECT
 # Hook pre-push : un --amend fait grossir un commit sans repasser le seuil de
 # pre-commit ; chaque nouveau commit est recompté avant l'envoi.
 bloc_envoi=$(sed -n '/^  # --- taille des commits envoyés ---$/,/^  # --- fin taille des commits envoyés ---$/p' scripts/hooks/pre-push)
+fonction_nulle=$(sed -n '/^nulle() {$/,/^}$/p' scripts/hooks/pre-push)
 amende="$taille/amende"
 git init -q "$amende" && mkdir "$amende/a" "$amende/b" && echo s >"$amende/graine"
 git -C "$amende" add graine
@@ -845,10 +904,10 @@ git -C "$amende" add b
 git -C "$amende" -c user.name=t -c user.email=t@t commit -q --no-verify --amend -m "a et b"
 tete=$(git -C "$amende" rev-parse HEAD)
 taille_envoi() { # taille_envoi <empreinte locale> <empreinte distante> [GROS_COMMIT]
-  [ -n "$bloc_envoi" ] || return 9
+  [ -n "$bloc_envoi" ] && [ -n "$fonction_nulle" ] || return 9
   printf 'refs/heads/x %s refs/heads/ticket/x %s\n' "$1" "$2" |
     (cd "$amende" && env -u GROS_COMMIT ${3:+GROS_COMMIT=$3} sh -c "set -eu
-zero=0000000000000000000000000000000000000000
+$fonction_nulle
 while read -r _local_ref local_sha remote_ref remote_sha; do
 $bloc_envoi
 done")

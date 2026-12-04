@@ -3,7 +3,9 @@
 # « Permissions et mode autonome »): the only sends the AI runs.
 #   - a command where `git` and `push` appear as words (once quotes and
 #     backslashes are removed) is, alone and on one line, exactly
-#       git push [-u] origin ticket/<name>     (no opinion: the rules decide)
+#       git push [-u] origin ticket/<name>     (no opinion, from the project
+#                                               root with its hooks plugged in:
+#                                               the rules decide)
 #       git push origin groupe/<name>          (an existing remote branch, and
 #                                               only when the « libre » profile
 #                                               option envoiGroupe « ia » holds,
@@ -70,18 +72,27 @@ case "$command" in
 esac
 name='[A-Za-z0-9_][A-Za-z0-9._-]*'
 jalon='groupe/jalon-[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*'
-printf '%s\n' "$command" | grep -qE "^ *git push (-u )?origin ticket/$name *\$" && pass
+ticket=no
 creating=no
-if printf '%s\n' "$command" | grep -qE "^ *git push -u origin $jalon *\$"; then
+if printf '%s\n' "$command" | grep -qE "^ *git push (-u )?origin ticket/$name *\$"; then
+  ticket=yes
+elif printf '%s\n' "$command" | grep -qE "^ *git push -u origin $jalon *\$"; then
   creating=yes
 else
   printf '%s\n' "$command" | grep -qE "^ *git push origin groupe/$name *\$" || decide deny "$refused"
 fi
 
-# Group sends, created or not, from the project root only.
+# Every send, ticket included, from the project root only, with the project's
+# hooks plugged in: scripts/hooks/pre-push is the check that counts, and
+# core.hooksPath is local (scripts/setup-hooks.sh), so another clone, or a
+# root whose setting was removed, has no pre-push (second review of 1.9.0).
 root=$(cd "${CLAUDE_PROJECT_DIR:-/nonexistent}" 2>/dev/null && pwd -P) || decide deny "unknown project directory."
 here=$(cd "${cwd:-/nonexistent}" 2>/dev/null && pwd -P) || decide deny "unknown working directory."
-[ "$root" = "$here" ] || decide deny "a group branch is sent from the project root only."
+[ "$root" = "$here" ] || decide deny "a send leaves from the project root only."
+hooks=$(git -C "$root" config core.hooksPath 2>/dev/null) || hooks=''
+[ "$hooks" = scripts/hooks ] ||
+  decide deny "the project's hooks are not plugged in (core.hooksPath is '$hooks', not scripts/hooks): run scripts/setup-hooks.sh."
+[ "$ticket" = no ] || pass
 
 branch=$(printf '%s\n' "$command" | sed -E 's/^ *git push (-u )?origin (groupe\/[^ ]+) *$/\2/')
 repo=$(sed -n "s/^REPO='\(.*\)'\$/\1/p" "$(dirname "$0")/guard-merge.sh" 2>/dev/null) || repo=''
