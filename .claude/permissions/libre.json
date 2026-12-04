@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Bash(*)"
+      "Bash(*)",
+      "Bash(gh pr create *)"
     ],
     "ask": [
       "Edit(~/.config/app/**)",

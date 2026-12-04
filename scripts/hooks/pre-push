@@ -3,11 +3,38 @@
 set -eu
 
 # Git passe sur l'entrée standard : <réf locale> <empreinte> <réf distante> <empreinte>.
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_ref" = "refs/heads/main" ]; then
     echo "pre-push : envoi vers main refusé. Passer par une pull request." >&2
     exit 1
   fi
+  [ "$local_sha" = "$zero" ] && continue
+  # --- taille des commits envoyés ---
+  # pre-commit compte l'index par rapport à HEAD : un --amend, un cherry-pick ou
+  # un revert lui échappent. Chaque nouveau commit (hors fusion) est recompté.
+  if [ "$remote_sha" = "$zero" ]; then
+    nouveaux=$(git rev-list --no-merges "$local_sha" --not --remotes)
+  else
+    nouveaux=$(git rev-list --no-merges "$remote_sha..$local_sha")
+  fi
+  for commit in $nouveaux; do
+    # Compté depuis un fichier : un diff-tree en échec refuse (pas de pipefail en sh).
+    liste_commit=$(mktemp)
+    if ! git diff-tree --no-commit-id -r --root --name-only -z "$commit" >"$liste_commit"; then
+      rm -f "$liste_commit"
+      echo "pre-push : fichiers de $commit illisibles, envoi refusé." >&2
+      exit 1
+    fi
+    nombre=$(tr -cd '\000' <"$liste_commit" | wc -c | tr -d ' ')
+    rm -f "$liste_commit"
+    if [ "$nombre" -gt 500 ] && [ "${GROS_COMMIT:-}" != "1" ]; then
+      echo "pre-push : le commit $commit change $nombre fichiers (plus de 500), envoi refusé." >&2
+      echo "   Voulu (rare, le porteur) : GROS_COMMIT=1 en préfixe de l'envoi." >&2
+      exit 1
+    fi
+  done
+  # --- fin taille des commits envoyés ---
 done
 
 # Limite : les tests portent sur la copie de travail ; la CI vérifie les commits envoyés.

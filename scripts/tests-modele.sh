@@ -558,6 +558,82 @@ Ce qui n'a pas été vérifié : rien\"" \
     "gh pr create --draft --fill --base groupe/jalon-1-x --head ticket/012-x"
 done
 
+# Mode auto de Claude Code : Bash(*) y est retiré et un classifieur juge le
+# reste, d'un appel à l'autre ; seule une règle étroite rend l'ouverture d'une
+# PR prévisible. Les refus ci-dessus l'emportent toujours sur elle.
+autorise_par() { # autorise_par <profil> <règle> : la règle est dans allow
+  jq -e --arg r "$2" '.permissions.allow | index($r) != null' "$1"
+}
+verifier "profil libre : règle étroite d'ouverture de PR" 0 \
+  autorise_par .claude/permissions/libre.json "Bash(gh pr create *)"
+verifier "settings : gh repo set-default refusé (cible de gh sans --repo)" 0 \
+  refuse_par .claude/settings.json "gh repo set-default autre/depot"
+verifier "settings : accord demandé pour GROS_COMMIT" 0 \
+  jq -e '.permissions.ask | index("Bash(*GROS_COMMIT*)") != null' .claude/settings.json
+
+# Hook pre-commit : plus de 500 fichiers indexés refusés, dossiers en cause
+# listés, sauf GROS_COMMIT=1 posé par le porteur en préfixe (import d'assets).
+bloc_taille=$(sed -n '/^# --- taille du commit ---$/,/^# --- fin taille du commit ---$/p' scripts/hooks/pre-commit)
+taille=$(mktemp -d)
+depot_indexe() { # depot_indexe <dossier> <nombre> : dépôt jetable, fichiers indexés
+  local d="$taille/$1-$2"
+  git init -q "$d" && mkdir -p "$d/$1" &&
+    for i in $(seq 1 "$2"); do printf '%s\n' "$i" >"$d/$1/f$i"; done &&
+    git -C "$d" add -- . && echo "$d"
+}
+taille_commit() { # taille_commit <dépôt> [GROS_COMMIT] : lance le bloc du hook
+  [ -n "$bloc_taille" ] || return 9
+  (cd "$1" && env -u GROS_COMMIT ${2:+GROS_COMMIT=$2} sh -c "set -eu
+$bloc_taille")
+}
+d500=$(depot_indexe src 500)
+d501=$(depot_indexe node_modules/paquet 501)
+verifier "pre-commit : 500 fichiers indexés permis" 0 taille_commit "$d500"
+verifier "pre-commit : 501 fichiers indexés refusés" 1 taille_commit "$d501"
+dossier_nomme() { { taille_commit "$1" 2>&1 || true; } | grep -q "$2"; }
+verifier "pre-commit : dossier en cause nommé" 0 dossier_nomme "$d501" '501 node_modules/paquet/'
+verifier "pre-commit : GROS_COMMIT=1 permet un gros commit" 0 taille_commit "$d501" 1
+verifier "pre-commit : GROS_COMMIT=oui refusé" 1 taille_commit "$d501" oui
+# Une fusion arrêtée sur un conflit n'est pas comptée (elle apporte main).
+fusion=$(depot_indexe fusion 501)
+git -C "$fusion" -c user.name=t -c user.email=t@t commit -q --no-verify -m base
+for i in $(seq 1 501); do echo autre >"$fusion/fusion/f$i"; done
+git -C "$fusion" add -- .
+verifier "pre-commit : 501 fichiers modifiés hors fusion refusés" 1 taille_commit "$fusion"
+git -C "$fusion" rev-parse HEAD >"$fusion/.git/MERGE_HEAD"
+verifier "pre-commit : fusion en cours non comptée" 0 taille_commit "$fusion"
+mkdir "$taille/hors-depot"
+verifier "pre-commit : index illisible, commit refusé" 1 env GIT_CEILING_DIRECTORIES="$taille" \
+  sh -c "cd '$taille/hors-depot' && sh -c \"set -eu
+\$1\"" _ "$bloc_taille"
+# Hook pre-push : un --amend fait grossir un commit sans repasser le seuil de
+# pre-commit ; chaque nouveau commit est recompté avant l'envoi.
+bloc_envoi=$(sed -n '/^  # --- taille des commits envoyés ---$/,/^  # --- fin taille des commits envoyés ---$/p' scripts/hooks/pre-push)
+amende="$taille/amende"
+git init -q "$amende" && mkdir "$amende/a" "$amende/b" && echo s >"$amende/graine"
+git -C "$amende" add graine
+git -C "$amende" -c user.name=t -c user.email=t@t commit -q --no-verify -m graine
+base=$(git -C "$amende" rev-parse HEAD)
+for i in $(seq 1 300); do echo "$i" >"$amende/a/f$i"; echo "$i" >"$amende/b/f$i"; done
+git -C "$amende" add a
+git -C "$amende" -c user.name=t -c user.email=t@t commit -q --no-verify -m a
+git -C "$amende" add b
+git -C "$amende" -c user.name=t -c user.email=t@t commit -q --no-verify --amend -m "a et b"
+tete=$(git -C "$amende" rev-parse HEAD)
+taille_envoi() { # taille_envoi <empreinte locale> <empreinte distante> [GROS_COMMIT]
+  [ -n "$bloc_envoi" ] || return 9
+  printf 'refs/heads/x %s refs/heads/ticket/x %s\n' "$1" "$2" |
+    (cd "$amende" && env -u GROS_COMMIT ${3:+GROS_COMMIT=$3} sh -c "set -eu
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref remote_sha; do
+$bloc_envoi
+done")
+}
+verifier "pre-push : commit amendé de 600 fichiers refusé" 1 taille_envoi "$tete" "$base"
+verifier "pre-push : GROS_COMMIT=1 le laisse partir" 0 taille_envoi "$tete" "$base" 1
+verifier "pre-push : petit commit permis" 0 taille_envoi "$base" 0000000000000000000000000000000000000000
+rm -rf "$taille"
+
 if [ "$echecs" -gt 0 ]; then
   echo "$echecs vérification(s) en échec."
   exit 1
