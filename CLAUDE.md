@@ -120,7 +120,7 @@ Avec `niveau` `jalon`, 2 à 4 tickets sans dépendance entre eux. Séance de lan
    - **vers `main`** (ticket seul ou groupe complet) : toujours avec l'**accord du porteur** (la garde des fusions le demande), et seulement quand **tous les travaux de la CI sont verts** sur le dernier commit (CI locale : `./scripts/ci-local.sh --verify <sha>` passe) et que la branche contient le `main` actuel (`git merge-base --is-ancestor origin/main <sha>` ; sinon `main` y est fusionné, jamais de rebase d'une branche poussée) : `gh pr merge <n> --repo <propriétaire>/<app> --squash --match-head-commit <sha>`. Un échec se corrige sur une branche de ticket ou sur la branche de groupe, puis la CI repart.
 6. **Journal** : `ETAT.md` à jour ; entrée dans `PROMPTS.md` si l'étape est importante.
 
-Messages de commit en français, « `Domaine : ce qui change` », 72 caractères au plus en première ligne (vérifié par le hook `commit-msg`). Plus de 500 fichiers dans un commit : refusé par `pre-commit` (fichiers indexés) et `pre-push` (chaque nouveau commit, hors fusion, pour un `--amend`) ; exception rare (import d'assets) posée par le porteur seul, en préfixe : `GROS_COMMIT=1`.
+Messages de commit en français, « `Domaine : ce qui change` », 72 caractères au plus en première ligne (vérifié par le hook `commit-msg`). Plus de 500 fichiers dans un commit : refusé par `pre-commit` (fichiers indexés) et `pre-push` (chaque nouveau commit, pour un `--amend`) ; les fusions, qui apportent `main`, ne sont pas comptées : des fichiers ajoutés à une fusion y échappent ; exception rare (import d'assets) posée par le porteur seul, en préfixe : `GROS_COMMIT=1`.
 
 ## Écrire le code
 

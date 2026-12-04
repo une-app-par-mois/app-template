@@ -594,6 +594,14 @@ dossier_nomme() { { taille_commit "$1" 2>&1 || true; } | grep -q "$2"; }
 verifier "pre-commit : dossier en cause nommé" 0 dossier_nomme "$d501" '501 node_modules/paquet/'
 verifier "pre-commit : GROS_COMMIT=1 permet un gros commit" 0 taille_commit "$d501" 1
 verifier "pre-commit : GROS_COMMIT=oui refusé" 1 taille_commit "$d501" oui
+# Une fusion arrêtée sur un conflit n'est pas comptée (elle apporte main).
+fusion=$(depot_indexe fusion 501)
+git -C "$fusion" -c user.name=t -c user.email=t@t commit -q --no-verify -m base
+for i in $(seq 1 501); do echo autre >"$fusion/fusion/f$i"; done
+git -C "$fusion" add -- .
+verifier "pre-commit : 501 fichiers modifiés hors fusion refusés" 1 taille_commit "$fusion"
+git -C "$fusion" rev-parse HEAD >"$fusion/.git/MERGE_HEAD"
+verifier "pre-commit : fusion en cours non comptée" 0 taille_commit "$fusion"
 mkdir "$taille/hors-depot"
 verifier "pre-commit : index illisible, commit refusé" 1 env GIT_CEILING_DIRECTORIES="$taille" \
   sh -c "cd '$taille/hors-depot' && sh -c \"set -eu

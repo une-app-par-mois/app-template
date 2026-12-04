@@ -21,7 +21,9 @@ if ! git diff --cached --name-only -z >"$liste_index"; then
   exit 1
 fi
 nombre_index=$(tr -cd '\000' <"$liste_index" | wc -c | tr -d ' ')
-if [ "$nombre_index" -gt 500 ] && [ "${GROS_COMMIT:-}" != "1" ]; then
+# Une fusion arrêtée sur un conflit apporte main ou la branche de jalon : non comptée.
+if [ "$nombre_index" -gt 500 ] && [ "${GROS_COMMIT:-}" != "1" ] &&
+  ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
   echo "pre-commit : $nombre_index fichiers indexés (plus de 500), commit refusé. Dossiers en cause :"
   tr '\000' '\n' <"$liste_index" |
     awk -F/ '{ if (NF > 2) print $1 "/" $2 "/"; else if (NF == 2) print $1 "/"; else print "./" }' |
