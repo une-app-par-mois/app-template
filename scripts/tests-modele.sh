@@ -530,6 +530,8 @@ for profil in ultra libre; do
   for cmd in "gh pr comment https://github.com/autre/depot/pull/1 --body b" \
     "gh pr edit https://github.com/autre/depot/pull/1 --title T" \
     "gh pr review http://github.com/autre/depot/pull/1 --request-changes --body b" \
+    "gh pr comment HTTPS://github.com/autre/depot/pull/1 --body b" \
+    "gh pr edit Https://github.com/autre/depot/pulls/1 --title T" \
     "gh pr create --title T -eR autre/depot" "gh pr create -e --title T" \
     "gh pr create --title T \"-eFcorps.md\"" "gh pr create --title T '-e'" \
     "gh  pr close 12" "gh$(printf '\t')pr close 12" \
@@ -541,11 +543,13 @@ for profil in ultra libre; do
     verifier "profil $profil : $cmd refusé" 0 refuse_par "$f" "$cmd"
   done
   # Le travail courant passe : un argument, un corps sur plusieurs lignes, un
-  # mot qui contient -F dans un commentaire.
+  # mot qui contient -F dans un commentaire, une URL qui n'est pas une PR
+  # (ligne d'attribution).
   for cmd in "gh pr view 12" "gh pr checks 12" "gh pr diff 12" "gh pr list --state open" \
     "gh pr create --base groupe/jalon-1-x --head ticket/012-x --title T --body \"## Ticket
 - [x] Tests
 Ce qui n'a pas été vérifié : rien\"" \
+    "gh pr create --title T --body \"Generated with [Claude Code](https://claude.com/claude-code)\"" \
     "gh pr comment 12 --body \"Voir $corps\"" "gh pr review 12 --comment --body \"CI-Fail corrigé\""; do
     verifier "profil $profil : $cmd permis" 0 passe_par "$f" "$cmd"
   done
