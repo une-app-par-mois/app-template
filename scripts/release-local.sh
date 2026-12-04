@@ -6,7 +6,8 @@
 #
 #   ./scripts/release-local.sh vX.Y.Z
 #
-# Prérequis : le tag vX.Y.Z est poussé sur origin et pointe sur le dernier commit de main,
+# Prérequis : le tag vX.Y.Z est poussé sur origin (par le porteur : NOUVEAU_TAG=1 git push origin vX.Y.Z,
+# le hook pre-push refusant sinon tout tag) et pointe sur le dernier commit de main,
 # et ce commit a un statut « ci-local » vert (./scripts/ci-local.sh --publish sur main).
 # Publier est une action extérieure : lancé par le porteur, ou par l'IA avec son accord.
 set -euo pipefail
@@ -26,7 +27,7 @@ else
   exit 2
 fi
 if [ -z "$(git -C "$racine" ls-remote --tags origin "refs/tags/$tag")" ]; then
-  echo "❌ Le tag $tag n'est pas poussé sur origin." >&2
+  echo "❌ Le tag $tag n'est pas poussé sur origin (NOUVEAU_TAG=1 git push origin $tag)." >&2
   exit 3
 fi
 git -C "$racine" fetch --quiet origin main "refs/tags/$tag:refs/tags/$tag"

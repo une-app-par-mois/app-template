@@ -168,7 +168,7 @@ reglage_gm() { # reglage_gm <niveau> <zoneSensible> <fusionJalon>
 }
 garde() { # garde <décision attendue | rien> <commande> [hook]
   local sortie decision
-  sortie=$(jq -n --arg c "$2" '{tool_input: {command: $c}}' |
+  sortie=$(jq -n --arg c "$2" --arg d "${GM_CWD:-$gm/projet}" '{tool_input: {command: $c}, cwd: $d}' |
     GM_DIR="$gm" HOME="$gm/home" PATH="$gm/bin:$PATH" CLAUDE_PROJECT_DIR="$gm/projet" "${3:-$gm/guard-merge.sh}") || return 1
   decision=$(printf '%s' "$sortie" | jq -r '.hookSpecificOutput.permissionDecision // "rien"' 2>/dev/null || echo rien)
   [ -n "$sortie" ] || decision=rien
@@ -187,6 +187,11 @@ verifier "garde : deux lignes refusées" 0 garde deny "$fusion_gm
 echo"
 verifier "garde : alias gh refusé" 0 garde deny "gh alias set m 'pr merge'"
 verifier "garde : écriture gh api refusée" 0 garde deny "gh api -X PUT repos/test/app/pulls/12/merge"
+# Revue indépendante du report 1.9.0 (point 2) : options courtes groupées.
+verifier "garde : gh api -iX POST (options groupées), refusé" 0 garde deny "gh api -iX POST repos/test/app/releases"
+verifier "garde : gh api -if (options groupées), refusé" 0 garde deny "gh api -if tag_name=v1 repos/test/app/releases"
+verifier "garde : gh api -XPOST, refusé" 0 garde deny "gh api -XPOST repos/test/app/releases"
+verifier "garde : gh api en lecture avec -i, sans avis" 0 garde rien "gh api -i repos/test/app/pulls/12"
 verifier "garde : changement de base refusé" 0 garde deny "gh pr edit 12 --base main"
 verifier "garde : fusion automatique dans le jalon permise" 0 garde allow "$fusion_gm"
 pr_gm main non src/a.js
@@ -230,7 +235,9 @@ verifier "garde : sans réglage, demandé" 0 garde ask "$fusion_gm"
 # Profil libre (méthode 1.7.0) : fusionMain, envoiGroupe, sans-relecture.
 # lsattr est simulé : un fichier compte pour verrouillé si <fichier>.verrou existe.
 cp .claude/hooks/autonomie.sh "$gm/autonomie.sh"
-cp .claude/hooks/guard-groupe.sh "$gm/guard-groupe.sh" && chmod +x "$gm/guard-groupe.sh"
+# GitHub est joué par des dépôts nus sous $gm/github (création d'un jalon, 1.9.0).
+sed "s|^GITHUB_HTTPS=.*|GITHUB_HTTPS='$gm/github'|" .claude/hooks/guard-groupe.sh >"$gm/guard-groupe.sh" &&
+  chmod +x "$gm/guard-groupe.sh"
 mkdir -p "$gm/projet/.claude"
 local_gm="$gm/projet/.claude/settings.local.json"
 printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
@@ -239,9 +246,9 @@ cat >"$gm/bin/lsattr" <<'SH'
 if [ -e "$2.verrou" ]; then echo "----i---------e------- $2"; else echo "--------------e------- $2"; fi
 SH
 chmod +x "$gm/bin/lsattr"
-reglage_libre() { # reglage_libre <niveau> <zoneSensible> <fusionMain> <envoiGroupe>
-  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"automatique","fusionMain":"%s","envoiGroupe":"%s"}\n' \
-    "$1" "$2" "$3" "$4" >"$gm/home/.config/app/autonomie.json"
+reglage_libre() { # reglage_libre <niveau> <zoneSensible> <fusionMain> <envoiGroupe> [creationJalon]
+  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"automatique","fusionMain":"%s","envoiGroupe":"%s"%s}\n' \
+    "$1" "$2" "$3" "$4" "${5:+,\"creationJalon\":\"$5\"}" >"$gm/home/.config/app/autonomie.json"
 }
 verrous() { # verrous oui|non
   if [ "$1" = oui ]; then
@@ -266,6 +273,15 @@ printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
 reglage_libre ticket pause automatique porteur
 verifier "autonomie : fusionMain sans niveau jalon, non" 1 option fusionMain
 verifier "autonomie : envoiGroupe porteur, non" 1 option envoiGroupe
+# creationJalon (méthode 1.9.0) : exige aussi envoiGroupe « ia ».
+reglage_libre jalon pause manuelle ia ia
+verifier "autonomie : creationJalon et envoiGroupe ia, oui" 0 option creationJalon
+reglage_libre jalon pause manuelle porteur ia
+verifier "autonomie : creationJalon sans envoiGroupe ia, non" 1 option creationJalon
+reglage_libre jalon pause manuelle ia
+verifier "autonomie : creationJalon absent, non" 1 option creationJalon
+reglage_libre jalon pause manuelle ia porteur
+verifier "autonomie : creationJalon porteur, non" 1 option creationJalon
 printf '{' >"$gm/home/.config/app/autonomie.json"
 verifier "autonomie : réglage cassé, non" 1 option fusionMain
 
@@ -326,8 +342,18 @@ verrous oui
 
 # Garde des envois : un dépôt avec une branche distante groupe/jalon-1-x.
 git init -q -b ticket/012-x "$gm/projet"
-git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
+# Le vrai pre-push, commité (revue indépendante du report 1.9.0, point 4).
+mkdir -p "$gm/projet/scripts/hooks"
+cp scripts/hooks/pre-push "$gm/projet/scripts/hooks/pre-push"
+git -C "$gm/projet" add scripts/hooks/pre-push
+git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q -m x
 git -C "$gm/projet" update-ref refs/remotes/origin/groupe/jalon-1-x HEAD
+git -C "$gm/projet" config core.hooksPath scripts/hooks # comme scripts/setup-hooks.sh
+# « GitHub » (un dépôt nu) dès le départ : l'URL d'envoi est vérifiée pour tout
+# envoi (revue indépendante du report 1.9.0, point 3).
+mkdir -p "$gm/github/test"
+git init -q --bare "$gm/github/test/app.git"
+git -C "$gm/projet" remote add origin "$gm/github/test/app.git"
 envoi_gm="git push origin groupe/jalon-1-x"
 envoi() { garde "$1" "$2" "$gm/guard-groupe.sh"; }
 reglage_libre jalon pause automatique ia
@@ -355,6 +381,233 @@ reglage_libre jalon pause automatique porteur
 verifier "garde des envois : envoiGroupe porteur, refusé" 0 envoi deny "$envoi_gm"
 sans_jq_groupe() { printf '{}' | PATH=/nonexistent /bin/sh "$gm/guard-groupe.sh"; }
 verifier "garde des envois : sans jq, refus (code 2)" 2 sans_jq_groupe
+
+# Revue indépendante du report 1.9.0. Point 1 : send-pack, receive-pack et
+# http-push envoient sans pre-push ni le mot de l'envoi.
+verifier "garde des envois : git send-pack, refusé" 0 envoi deny "git send-pack $gm/github/test/app.git HEAD:refs/heads/main"
+verifier "garde des envois : git-receive-pack cité, refusé" 0 envoi deny "git-receive-pack ."
+verifier "garde des envois : git http-push, refusé" 0 envoi deny "git http-push https://x.invalid/ HEAD"
+# Point 3 : l'URL d'envoi est vérifiée pour tout envoi, ticket compris.
+reglage_libre jalon pause automatique ia
+ticket_gm="git $(printf 'pu%s' sh) origin ticket/012-x"
+verifier "garde des envois : ticket vers « GitHub », sans avis" 0 envoi rien "$ticket_gm"
+git -C "$gm/projet" config remote.origin.pushurl "$gm/faux.git"
+verifier "garde des envois : ticket vers un autre dépôt (pushurl), refusé" 0 envoi deny "$ticket_gm"
+verifier "garde des envois : groupe vers un autre dépôt (pushurl), refusé" 0 envoi deny "$envoi_gm"
+git -C "$gm/projet" config --unset remote.origin.pushurl
+mkdir -p "$gm/vide-groupe"
+cp .claude/hooks/guard-merge.sh "$gm/vide-groupe/guard-merge.sh"
+cp "$gm/guard-groupe.sh" "$gm/autonomie.sh" "$gm/vide-groupe/"
+verifier "garde des envois : REPO vide, ticket sans avis" 0 garde rien "$ticket_gm" "$gm/vide-groupe/guard-groupe.sh"
+verifier "garde des envois : REPO vide, groupe refusé" 0 garde deny "$envoi_gm" "$gm/vide-groupe/guard-groupe.sh"
+# Point 4 : un pre-push non exécutable est sauté par git ; un pre-push changé
+# dans la copie de travail n'est pas celui du dépôt.
+git -C "$gm/projet" config core.fileMode false # le mode seul ne compte pas comme changement
+chmod -x "$gm/projet/scripts/hooks/pre-push"
+verifier "garde des envois : pre-push non exécutable, refusé" 0 envoi deny "$ticket_gm"
+chmod +x "$gm/projet/scripts/hooks/pre-push"
+git -C "$gm/projet" config --unset core.fileMode
+printf '\nexit 0\n' >>"$gm/projet/scripts/hooks/pre-push"
+verifier "garde des envois : pre-push changé dans la copie de travail, refusé" 0 envoi deny "$ticket_gm"
+git -C "$gm/projet" checkout -q -- scripts/hooks/pre-push
+mv "$gm/projet/scripts/hooks/pre-push" "$gm/pre-push.bak"
+verifier "garde des envois : pre-push absent, refusé" 0 envoi deny "$ticket_gm"
+mv "$gm/pre-push.bak" "$gm/projet/scripts/hooks/pre-push"
+verifier "garde des envois : pre-push du dépôt, ticket sans avis" 0 envoi rien "$ticket_gm"
+
+# Création d'une branche de jalon (méthode 1.9.0) : creationJalon « ia », la
+# branche locale exactement sur le main de « GitHub » (un dépôt nu), absente là-bas.
+nu_gm="$gm/github/test/app.git"
+mkdir -p "$gm/github/test"
+git init -q --bare "$nu_gm"
+git init -q --bare "$gm/faux.git"
+gp() { git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid "$@"; }
+ancien_gm=$(gp rev-parse HEAD)
+main_gm=$(gp commit-tree "HEAD^{tree}" -p "$ancien_gm" -m main)
+plus_gm=$(gp commit-tree "HEAD^{tree}" -p "$main_gm" -m plus)
+gp "pu""sh" -q --no-verify "$nu_gm" "$main_gm:refs/heads/main" "$main_gm:refs/heads/groupe/jalon-6-existe"
+gp "pu""sh" -q --no-verify "$gm/faux.git" "$plus_gm:refs/heads/main"
+gp remote set-url origin "$nu_gm"
+gp branch groupe/jalon-2-avatar "$main_gm"
+gp branch groupe/jalon-3-plus "$plus_gm"
+gp branch groupe/jalon-4-ancien "$ancien_gm"
+gp branch groupe/jalon-6-existe "$main_gm"
+gp branch groupe/jalon-02-x "$main_gm"
+cree() { envoi "$1" "git $(printf 'pu%s' sh) -u origin groupe/$2"; }
+reglage_libre jalon pause automatique ia ia
+verifier "création de jalon : exactement sur main, permise" 0 cree rien jalon-2-avatar
+verifier "création de jalon : un commit en plus, refusée" 0 cree deny jalon-3-plus
+verifier "création de jalon : main plus ancien, refusée" 0 cree deny jalon-4-ancien
+verifier "création de jalon : branche locale absente, refusée" 0 cree deny jalon-5-absent
+verifier "création de jalon : déjà sur GitHub, refusée" 0 cree deny jalon-6-existe
+verifier "création de jalon : numéro avec zéro, refusée" 0 cree deny jalon-02-x
+verifier "création de jalon : hors motif, refusée" 0 cree deny essai
+verifier "création de jalon : sans -u, refusée" 0 envoi deny "git $(printf 'pu%s' sh) origin groupe/jalon-2-avatar"
+gp config "url.$gm/faux.git.insteadOf" "$nu_gm"
+verifier "création de jalon : insteadOf sur l'envoi, refusée" 0 cree deny jalon-2-avatar
+# Asymétrie : l'envoi part vers « GitHub » (pushInsteadOf), la lecture vers un
+# autre dépôt (insteadOf) : l'URL lue doit être l'URL d'envoi.
+gp remote set-url origin "$gm/alias"
+gp config "url.$nu_gm.$(printf 'pu%s' sh)InsteadOf" "$gm/alias"
+verifier "création de jalon : main lu dans un autre dépôt, refusée" 0 cree deny jalon-3-plus
+gp config --remove-section "url.$nu_gm"
+gp remote set-url origin "$nu_gm"
+gp config --remove-section "url.$gm/faux.git"
+gp config remote.origin.pushurl "$gm/faux.git"
+verifier "création de jalon : envoi vers un autre dépôt, refusée" 0 cree deny jalon-2-avatar
+gp config --unset remote.origin.pushurl
+rm -rf "$gm/github/test/hors-ligne"
+gp remote set-url origin "$gm/github/test/hors-ligne.git"
+verifier "création de jalon : origin hors du dépôt attendu, refusée" 0 cree deny jalon-2-avatar
+gp remote set-url origin "$nu_gm"
+verrous non
+verifier "création de jalon : sans verrou, refusée" 0 cree deny jalon-2-avatar
+verrous oui
+reglage_libre jalon pause automatique ia
+verifier "création de jalon : creationJalon absent, refusée" 0 cree deny jalon-2-avatar
+reglage_libre jalon pause automatique porteur ia
+verifier "création de jalon : envoiGroupe porteur, refusée" 0 cree deny jalon-2-avatar
+reglage_libre jalon pause automatique ia ia
+# Revue du report 1.9.0 (B1) : l'envoi part du dossier courant de la session ;
+# un autre clone n'a ni la même branche ni forcément le hook pre-push.
+git clone -q "$nu_gm" "$gm/autre"
+cree_ailleurs() { GM_CWD="$gm/autre" cree "$@"; }
+envoi_ailleurs() { GM_CWD="$gm/autre" envoi "$@"; }
+cree_nulle_part() { GM_CWD="$gm/nulle-part" cree "$@"; }
+verifier "création de jalon : depuis un autre dossier, refusée" 0 cree_ailleurs deny jalon-2-avatar
+verifier "création de jalon : dossier courant inexistant, refusée" 0 cree_nulle_part deny jalon-2-avatar
+verifier "garde des envois : depuis un autre dossier, refusé" 0 envoi_ailleurs deny "git $(printf 'pu%s' sh) origin groupe/jalon-6-existe"
+# Seconde revue du report 1.9.0 (point 7) : un ticket aussi part de la racine,
+# hooks branchés : un autre clone n'a pas de pre-push (core.hooksPath est local).
+verifier "garde des envois : ticket depuis un autre dossier, refusé" 0 envoi_ailleurs deny "git $(printf 'pu%s' sh) -u origin ticket/012-x"
+gp config --unset core.hooksPath
+verifier "garde des envois : ticket sans hooks branchés, refusé" 0 envoi deny "git $(printf 'pu%s' sh) -u origin ticket/012-x"
+gp config core.hooksPath "$gm/ailleurs"
+verifier "garde des envois : ticket, hooks branchés ailleurs, refusé" 0 envoi deny "git $(printf 'pu%s' sh) origin ticket/012-x"
+gp config core.hooksPath scripts/hooks
+verifier "garde des envois : ticket depuis la racine, hooks branchés, rien" 0 envoi rien "git $(printf 'pu%s' sh) origin ticket/012-x"
+creation_message() { # la garde donne la forme de création quand la branche n'existe pas
+  jq -n --arg c "git $(printf 'pu%s' sh) origin groupe/jalon-7-x" --arg d "$gm/projet" '{tool_input: {command: $c}, cwd: $d}' |
+    HOME="$gm/home" PATH="$gm/bin:$PATH" CLAUDE_PROJECT_DIR="$gm/projet" "$gm/guard-groupe.sh" |
+    jq -e '.hookSpecificOutput.permissionDecisionReason | test("-u origin groupe/jalon-<n>-<name>")'
+}
+verifier "garde des envois : branche absente, message avec la forme de création" 0 creation_message
+
+# Hook pre-push (revue du report 1.9.0, B2) : la ref réellement envoyée, ligne
+# par ligne, dans le vrai dépôt, quelle que soit la configuration de git. Le
+# hook entier sans ses tests, branché par core.hooksPath ; GitHub joué par le
+# dépôt nu.
+mkdir -p "$gm/crochets" "$gm/projet/.claude/hooks"
+sed -e "s|^GITHUB_HTTPS=.*|GITHUB_HTTPS='$gm/github'|" -e '/^\.\/scripts\/test\.sh$/d' \
+  scripts/hooks/pre-push >"$gm/crochets/pre-push" && chmod +x "$gm/crochets/pre-push"
+cp "$gm/guard-merge.sh" "$gm/projet/.claude/hooks/guard-merge.sh"
+cp .claude/hooks/autonomie.sh "$gm/projet/.claude/hooks/autonomie.sh"
+gp config core.hooksPath "$gm/crochets"
+gp "pu""sh" -q --no-verify "$nu_gm" "$plus_gm:refs/heads/groupe/jalon-1-ancien"
+gp branch groupe/essai "$main_gm"
+gp branch groupe/jalon-1-ancien "$main_gm"
+envoie() { # envoie [VAR=valeur…] -- <arguments de l'envoi…>
+  local vars=()
+  while [ "$1" != -- ]; do vars+=("$1"); shift; done
+  shift
+  env -u NOUVEAU_GROUPE -u NOUVEAU_TAG HOME="$gm/home" PATH="$gm/bin:$PATH" "${vars[@]}" \
+    git -C "$gm/projet" "pu""sh" -q "$@"
+}
+sur_github() { git -C "$nu_gm" rev-parse -q --verify "$1" 2>/dev/null; }
+absent_de_github() { ! sur_github "$1" >/dev/null; }
+retire_de_github() { git -C "$nu_gm" update-ref -d "$1"; }
+verifier "pre-push : création exacte de groupe/jalon permise" 0 envoie -- -u origin groupe/jalon-2-avatar
+retire_de_github refs/heads/groupe/jalon-2-avatar
+verifier "pre-push : création avec un commit en plus refusée" 1 envoie -- origin groupe/jalon-3-plus
+verifier "pre-push : création d'un groupe hors motif refusée" 1 envoie -- origin groupe/essai
+verifier "pre-push : le porteur crée un groupe (NOUVEAU_GROUPE=1)" 0 envoie NOUVEAU_GROUPE=1 -- origin groupe/essai
+retire_de_github refs/heads/groupe/essai
+gp config remote.origin."pu""sh" "+refs/heads/groupe/jalon-2-avatar:refs/heads/groupe/jalon-1-ancien"
+verifier "pre-push : remote.origin.push vers une branche existante, refusé" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : la branche existante garde ses commits" 0 test "$(sur_github refs/heads/groupe/jalon-1-ancien)" = "$plus_gm"
+gp config remote.origin."pu""sh" "refs/heads/groupe/jalon-2-avatar:refs/tags/v9"
+verifier "pre-push : remote.origin.push vers un tag, refusé" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : aucun tag créé" 0 absent_de_github refs/tags/v9
+gp config --unset remote.origin."pu""sh"
+gp tag -a v1.0.0 -m v1 "$main_gm"
+gp config "pu""sh.followTags" true
+verifier "pre-push : followTags ajoute un tag à la création, refusé" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : aucun tag après followTags" 0 absent_de_github refs/tags/v1.0.0
+verifier "pre-push : aucune branche après followTags" 0 absent_de_github refs/heads/groupe/jalon-2-avatar
+gp config --unset "pu""sh.followTags"
+gp tag -d v1.0.0 >/dev/null
+gp config --add remote.origin."pu""shurl" "$nu_gm"
+gp config --add remote.origin."pu""shurl" "$gm/faux.git"
+verifier "pre-push : deux pushurl, la seconde refusée" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : rien de créé dans l'autre dépôt" 0 test -z "$(git -C "$gm/faux.git" for-each-ref refs/heads/groupe)"
+retire_de_github refs/heads/groupe/jalon-2-avatar 2>/dev/null || true
+gp config --unset-all remote.origin."pu""shurl"
+gp fetch -q origin
+# push.default=upstream : une branche qui suit origin/main (git switch -c sans
+# --no-track) part vers main ; égale à main, rien ne part ; un commit en plus
+# arrive sur main : refusé.
+gp branch -q --set-upstream-to=origin/main groupe/jalon-3-plus
+gp config "pu""sh.default" upstream
+verifier "pre-push : push.default=upstream, un commit vers main refusé" 1 envoie -- origin groupe/jalon-3-plus
+verifier "pre-push : main intact après push.default=upstream" 0 test "$(sur_github refs/heads/main)" = "$main_gm"
+gp config --unset "pu""sh.default"
+gp branch -q --unset-upstream groupe/jalon-3-plus
+verifier "pre-push : suppression refusée" 1 envoie -- origin ":refs/heads/groupe/jalon-1-ancien"
+verifier "pre-push : envoi forcé refusé" 1 envoie -- origin "+groupe/jalon-1-ancien"
+verifier "pre-push : la branche est intacte" 0 test "$(sur_github refs/heads/groupe/jalon-1-ancien)" = "$plus_gm"
+# Seconde revue du report 1.9.0. Point 1 : un tag déplacé, même en avant, est
+# un envoi forcé (merge-base déréférence le tag).
+gp "pu""sh" -q --no-verify "$nu_gm" "$main_gm:refs/tags/v2.0.0"
+gp tag -f v2.0.0 "$plus_gm" >/dev/null
+verifier "pre-push : tag déplacé en avant refusé" 1 envoie -- -f origin refs/tags/v2.0.0
+verifier "pre-push : tag déplacé, même avec NOUVEAU_TAG=1, refusé" 1 envoie NOUVEAU_TAG=1 -- -f origin refs/tags/v2.0.0
+verifier "pre-push : le tag est intact" 0 test "$(sur_github refs/tags/v2.0.0)" = "$main_gm"
+verifier "pre-push : suppression d'un tag, même avec NOUVEAU_TAG=1, refusée" 1 envoie NOUVEAU_TAG=1 -- origin :refs/tags/v2.0.0
+verifier "pre-push : le tag n'est pas supprimé" 0 test "$(sur_github refs/tags/v2.0.0)" = "$main_gm"
+# Décision du porteur (2026-12-04) : tout tag est refusé sauf NOUVEAU_TAG=1 en
+# préfixe (le porteur publie ainsi) ; push.followTags n'emmène plus de tag.
+gp tag v2.0.1 "$main_gm"
+verifier "pre-push : tag nouveau sans NOUVEAU_TAG refusé" 1 envoie -- origin refs/tags/v2.0.1
+verifier "pre-push : aucun tag sans NOUVEAU_TAG" 0 absent_de_github refs/tags/v2.0.1
+gp tag -a v2.0.2 -m v2.0.2 "$ancien_gm"
+gp config "pu""sh.followTags" true
+verifier "pre-push : followTags sur un envoi de ticket refusé" 1 envoie -- origin ticket/012-x
+verifier "pre-push : aucun tag après followTags sur un ticket" 0 absent_de_github refs/tags/v2.0.2
+gp config --unset "pu""sh.followTags"
+verifier "pre-push : tag nouveau avec NOUVEAU_TAG=1 permis" 0 envoie NOUVEAU_TAG=1 -- origin refs/tags/v2.0.1
+gp tag -d v2.0.0 v2.0.1 v2.0.2 >/dev/null
+# Point 3 : l'envoi part vers « GitHub » (pushInsteadOf sur lui-même), la
+# lecture vers un autre dépôt dont main est le commit en plus.
+gp config "url.$gm/faux.git.insteadOf" "$nu_gm"
+gp config "url.$nu_gm.$(printf 'pu%s' sh)InsteadOf" "$nu_gm"
+verifier "pre-push : main lu dans un autre dépôt, création refusée" 1 envoie -- -u origin groupe/jalon-3-plus
+verifier "pre-push : aucune branche après la lecture détournée" 0 absent_de_github refs/heads/groupe/jalon-3-plus
+gp config --remove-section "url.$gm/faux.git"
+gp config --remove-section "url.$nu_gm"
+# Point 4 : HEAD comme source part sous le nom de la branche courante.
+verifier "pre-push : origin HEAD sur une branche ticket permis" 0 envoie -- origin HEAD
+verifier "pre-push : la branche ticket est arrivée" 0 test "$(sur_github refs/heads/ticket/012-x)" = "$ancien_gm"
+gp switch -q -c ticket/013-y
+verifier "pre-push : -u origin HEAD sur une nouvelle branche ticket permis" 0 envoie -- -u origin HEAD
+gp switch -q --detach
+verifier "pre-push : HEAD détachée sous un nom de branche, refusée" 1 envoie -- origin HEAD:refs/heads/ticket/014-z
+gp switch -q ticket/012-x
+# Point 6 : une empreinte nulle de 64 caractères (dépôt sha256) est nulle aussi.
+z64=0000000000000000000000000000000000000000000000000000000000000000
+crochet() { (cd "$gm/projet" && HOME="$gm/home" PATH="$gm/bin:$PATH" "$gm/crochets/pre-push" origin "$nu_gm"); }
+suppression_64() { # le hook refuse (code 1) : son message est lu, pas son code (pipefail)
+  local sortie
+  sortie=$(printf 'refs/heads/ticket/a %s refs/heads/ticket/a %s\n' "$z64" "$ancien_gm" | crochet 2>&1) && return 1
+  [[ "$sortie" == *suppression* ]]
+}
+creation_64() { printf 'refs/heads/ticket/a %s refs/heads/ticket/a %s\n' "$ancien_gm" "$z64" | crochet; }
+verifier "pre-push : suppression en 64 zéros refusée comme suppression" 0 suppression_64
+verifier "pre-push : création, empreinte distante de 64 zéros, permise" 0 creation_64
+verrous non
+verifier "pre-push : sans verrou, création refusée" 1 envoie -- -u origin groupe/jalon-2-avatar
+verrous oui
+gp config --unset core.hooksPath
+gp remote remove origin
 
 # Garde de la cible de gh (.claude/hooks/guard-gh-cible.sh) : sans --repo, gh
 # vise le remote marqué par `gh repo set-default`, sinon upstream avant origin.
@@ -685,6 +938,7 @@ verifier "pre-commit : index illisible, commit refusé" 1 env GIT_CEILING_DIRECT
 # Hook pre-push : un --amend fait grossir un commit sans repasser le seuil de
 # pre-commit ; chaque nouveau commit est recompté avant l'envoi.
 bloc_envoi=$(sed -n '/^  # --- taille des commits envoyés ---$/,/^  # --- fin taille des commits envoyés ---$/p' scripts/hooks/pre-push)
+fonction_nulle=$(sed -n '/^nulle() {$/,/^}$/p' scripts/hooks/pre-push)
 amende="$taille/amende"
 git init -q "$amende" && mkdir "$amende/a" "$amende/b" && echo s >"$amende/graine"
 git -C "$amende" add graine
@@ -697,10 +951,10 @@ git -C "$amende" add b
 git -C "$amende" -c user.name=t -c user.email=t@t commit -q --no-verify --amend -m "a et b"
 tete=$(git -C "$amende" rev-parse HEAD)
 taille_envoi() { # taille_envoi <empreinte locale> <empreinte distante> [GROS_COMMIT]
-  [ -n "$bloc_envoi" ] || return 9
+  [ -n "$bloc_envoi" ] && [ -n "$fonction_nulle" ] || return 9
   printf 'refs/heads/x %s refs/heads/ticket/x %s\n' "$1" "$2" |
     (cd "$amende" && env -u GROS_COMMIT ${3:+GROS_COMMIT=$3} sh -c "set -eu
-zero=0000000000000000000000000000000000000000
+$fonction_nulle
 while read -r _local_ref local_sha remote_ref remote_sha; do
 $bloc_envoi
 done")
