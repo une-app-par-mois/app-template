@@ -10,6 +10,29 @@ if [ "$branch" = "main" ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null; 
   exit 1
 fi
 
+# --- taille du commit ---
+# Plus de 500 fichiers indexés : commit refusé, dossiers en cause listés (un
+# `git add dossier/` qui a pris node_modules ou un build). Exception rare (import
+# d'assets) : le porteur seul, en préfixe, jamais exportée : GROS_COMMIT=1 git commit …
+liste_index=$(mktemp)
+if ! git diff --cached --name-only -z >"$liste_index"; then
+  rm -f "$liste_index"
+  echo "pre-commit : liste des fichiers indexés illisible, commit refusé." >&2
+  exit 1
+fi
+nombre_index=$(tr -cd '\000' <"$liste_index" | wc -c | tr -d ' ')
+if [ "$nombre_index" -gt 500 ] && [ "${GROS_COMMIT:-}" != "1" ]; then
+  echo "pre-commit : $nombre_index fichiers indexés (plus de 500), commit refusé. Dossiers en cause :"
+  tr '\000' '\n' <"$liste_index" |
+    awk -F/ '{ if (NF > 2) print $1 "/" $2 "/"; else if (NF == 2) print $1 "/"; else print "./" }' |
+    sort | uniq -c | sort -rn | head -10 | sed 's/^ */   /'
+  echo "   Voulu (rare, le porteur) : GROS_COMMIT=1 git commit …"
+  rm -f "$liste_index"
+  exit 1
+fi
+rm -f "$liste_index"
+# --- fin taille du commit ---
+
 # 2. Aucun secret dans les fichiers indexés. gitleaks absent : on bloque, jamais en silence.
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "pre-commit : gitleaks est introuvable. L'installer depuis" >&2

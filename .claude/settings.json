@@ -41,6 +41,7 @@
       "Bash(gh release *)",
       "Bash(gh repo delete*)",
       "Bash(gh repo edit*)",
+      "Bash(gh repo set-default*)",
       "Bash(gh secret *)",
       "Bash(gh variable *)",
       "Bash(gh gist *)",
@@ -95,6 +96,7 @@
       "Bash(gh api graphql*)"
     ],
     "ask": [
+      "Bash(*GROS_COMMIT*)",
       "Edit(.github/workflows/**)",
       "Write(.github/workflows/**)",
       "Edit(LICENSE)",
