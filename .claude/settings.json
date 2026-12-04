@@ -178,6 +178,12 @@
           },
           {
             "type": "command",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/guard-gh-cible.sh",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/guard-groupe.sh",
             "timeout": 10,
             "onFailure": "block"

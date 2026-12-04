@@ -355,6 +355,82 @@ reglage_libre jalon pause automatique porteur
 verifier "garde des envois : envoiGroupe porteur, refusé" 0 envoi deny "$envoi_gm"
 sans_jq_groupe() { printf '{}' | PATH=/nonexistent /bin/sh "$gm/guard-groupe.sh"; }
 verifier "garde des envois : sans jq, refus (code 2)" 2 sans_jq_groupe
+
+# Garde de la cible de gh (.claude/hooks/guard-gh-cible.sh) : sans --repo, gh
+# vise le remote marqué par `gh repo set-default`, sinon upstream avant origin.
+# Une PR ouverte sans question (règle étroite du profil libre) doit arriver
+# sur REPO : origin seul marqué, son URL, aucune réécriture ni variable.
+gc=$(mktemp -d)
+mkdir -p "$gc/home" "$gc/vide"
+cp "$gm/guard-merge.sh" "$gc/guard-merge.sh"
+cp .claude/hooks/guard-merge.sh "$gc/vide/guard-merge.sh"
+cp .claude/hooks/guard-gh-cible.sh "$gc/guard-gh-cible.sh" 2>/dev/null &&
+  cp .claude/hooks/guard-gh-cible.sh "$gc/vide/guard-gh-cible.sh" &&
+  chmod +x "$gc/guard-gh-cible.sh" "$gc/vide/guard-gh-cible.sh"
+projet_cible() { # projet_cible <nom> : dépôt jetable, origin = test/app, marqué
+  local d="$gc/$1"
+  git init -q "$d" && git -C "$d" remote add origin https://github.com/test/app.git &&
+    git -C "$d" config remote.origin.gh-resolved base && echo "$d"
+}
+cible() { # cible <décision attendue | rien> <projet> <commande> [hook] [dossier de la commande]
+  local sortie decision
+  [ -x "${4:-$gc/guard-gh-cible.sh}" ] || return 9
+  sortie=$(jq -n --arg c "$3" --arg w "${5:-$2}" '{tool_input: {command: $c}, cwd: $w}' |
+    env -u GH_REPO -u GH_HOST HOME="$gc/home" GIT_CONFIG_NOSYSTEM=1 CLAUDE_PROJECT_DIR="$2" \
+      ${CIBLE_ENV:-} "${4:-$gc/guard-gh-cible.sh}") || return 1
+  decision=$(printf '%s' "$sortie" | jq -r '.hookSpecificOutput.permissionDecision // "rien"' 2>/dev/null || echo rien)
+  [ -n "$sortie" ] || decision=rien
+  [ "$decision" = "$1" ]
+}
+creer_pr="gh pr create --base main --title T --body B"
+ok_c=$(projet_cible ok)
+verifier "cible : PR vers REPO, sans avis" 0 cible rien "$ok_c" "$creer_pr"
+verifier "cible : gh pr view, sans avis" 0 cible rien "$ok_c" "gh pr view 12"
+verifier "cible : autre commande, sans avis" 0 cible rien "$ok_c" "ls -la"
+up_c=$(projet_cible upstream-marque)
+git -C "$up_c" remote add upstream https://github.com/autre/modele.git
+git -C "$up_c" config --unset remote.origin.gh-resolved
+git -C "$up_c" config remote.upstream.gh-resolved base
+verifier "cible : upstream marqué (set-default), refusé" 0 cible deny "$up_c" "$creer_pr"
+sans_c=$(projet_cible sans-marque)
+git -C "$sans_c" remote add upstream https://github.com/autre/modele.git
+git -C "$sans_c" config --unset remote.origin.gh-resolved
+verifier "cible : aucun remote marqué, refusé (gh prendrait upstream)" 0 cible deny "$sans_c" "$creer_pr"
+deux_c=$(projet_cible deux-marques)
+git -C "$deux_c" remote add autre https://github.com/x/y.git
+git -C "$deux_c" config remote.autre.gh-resolved base
+verifier "cible : deux remotes marqués, refusé" 0 cible deny "$deux_c" "$creer_pr"
+ail_c=$(projet_cible origin-ailleurs)
+git -C "$ail_c" remote set-url origin https://github.com/x/app.git
+verifier "cible : origin vers un autre dépôt, refusé" 0 cible deny "$ail_c" "$creer_pr"
+pu_c=$(projet_cible pushurl)
+git -C "$pu_c" config remote.origin.pushurl https://github.com/x/y.git
+verifier "cible : pushurl ailleurs, refusé" 0 cible deny "$pu_c" "$creer_pr"
+rw_c=$(projet_cible reecriture)
+git -C "$rw_c" config url.https://github.com/x/.insteadOf https://github.com/test/
+verifier "cible : réécriture d'URL vers un autre dépôt, refusée" 0 cible deny "$rw_c" "$creer_pr"
+ssh_c=$(projet_cible force-ssh)
+git -C "$ssh_c" config url.git@github.com:.insteadOf https://github.com/
+verifier "cible : réécriture vers SSH du même dépôt, sans avis" 0 cible rien "$ssh_c" "$creer_pr"
+min_c=$(projet_cible minuscules)
+git -C "$min_c" remote set-url origin git@github.com:TEST/App.git
+verifier "cible : propriétaire en autre casse (SSH), sans avis" 0 cible rien "$min_c" "$creer_pr"
+nom_c=$(projet_cible marque-nommee)
+git -C "$nom_c" config remote.origin.gh-resolved test/app
+verifier "cible : origin marqué par son nom, sans avis" 0 cible rien "$nom_c" "$creer_pr"
+sans_o=$(projet_cible sans-origin)
+git -C "$sans_o" remote remove origin
+verifier "cible : sans origin, refusé" 0 cible deny "$sans_o" "$creer_pr"
+for v in GH_REPO=x/y GH_HOST=x GIT_DIR=/x GIT_CONFIG_COUNT=1 GIT_CONFIG_GLOBAL=/x; do
+  CIBLE_ENV=$v verifier "cible : variable ${v%%=*} posée, refusé" 0 cible deny "$ok_c" "$creer_pr"
+done
+verifier "cible : cd vers un autre dépôt, refusé" 0 cible deny "$ok_c" "cd /tmp && $creer_pr"
+verifier "cible : deux commandes, refusé" 0 cible deny "$ok_c" "gh pr view 1; gh pr create --title T"
+verifier "cible : lancé hors de la racine du projet, refusé" 0 cible deny "$ok_c" "$creer_pr" "" "$gc"
+verifier "cible : REPO non rempli, refusé" 0 cible deny "$ok_c" "$creer_pr" "$gc/vide/guard-gh-cible.sh"
+verifier "settings.json : garde de la cible branchée" 0 \
+  jq -e '[.hooks.PreToolUse[].hooks[].command] | any(test("guard-gh-cible.sh"))' .claude/settings.json
+rm -rf "$gc"
 rm -rf "$gm"
 
 # Réglages de Claude Code : JSON valide
