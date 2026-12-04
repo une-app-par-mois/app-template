@@ -1,15 +1,100 @@
 #!/bin/sh
-# Hook pre-push : jamais d'envoi vers main, puis les tests avant chaque envoi.
+# Hook pre-push : jamais d'envoi vers main ; la ref réellement envoyée, ligne par
+# ligne (méthode 1.9.0) ; puis les tests avant chaque envoi.
 set -eu
+
+# Les URL de GitHub pour REPO (remplacé par un dossier local dans les tests du modèle).
+GITHUB_HTTPS='https://github.com'
+
+refuse() {
+  echo "pre-push : $1" >&2
+  exit 1
+}
+
+# creation_jalon <ref distante> <empreinte locale> <URL d'envoi> : l'IA crée
+# groupe/jalon-<n>-<nom> avec creationJalon « ia » (.claude/hooks/autonomie.sh),
+# vers REPO sur GitHub, exactement sur le main que GitHub a maintenant : aucun
+# commit à elle ne devient le départ du jalon (Semgrep). Code 0 : permis.
+creation_jalon() {
+  branche=${1#refs/heads/}
+  printf '%s\n' "$branche" | grep -qxE 'groupe/jalon-[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*' || {
+    echo "pre-push : créer $1 revient au porteur (NOUVEAU_GROUPE=1 en préfixe de l'envoi)." >&2
+    return 1
+  }
+  commun=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  racine=$(dirname "$commun")
+  depot=$(sed -n "s/^REPO='\(.*\)'\$/\1/p" "$racine/.claude/hooks/guard-merge.sh" 2>/dev/null) || depot=''
+  app=${depot#*/}
+  [ -n "$app" ] && [ "$app" != "$depot" ] || {
+    echo "pre-push : REPO n'est pas rempli dans .claude/hooks/guard-merge.sh." >&2
+    return 1
+  }
+  pourquoi=$(sh "$racine/.claude/hooks/autonomie.sh" creationJalon "$racine" "$app" </dev/null 2>&1) || {
+    echo "pre-push : créer $1 revient au porteur (${pourquoi#autonomie.sh: }) : NOUVEAU_GROUPE=1 en préfixe." >&2
+    return 1
+  }
+  case "$3" in
+    "$GITHUB_HTTPS/$depot" | "$GITHUB_HTTPS/$depot.git" | "git@github.com:$depot" | "git@github.com:$depot.git") ;;
+    *)
+      echo "pre-push : $1 ne part pas vers $depot sur GitHub ($3)." >&2
+      return 1
+      ;;
+  esac
+  # ls-remote suit url.*.insteadOf, l'envoi pushInsteadOf : l'URL lue doit être
+  # l'URL d'envoi. Réglages qui feraient lire ailleurs forcés ; ni invite ni
+  # entrée standard (les lignes de git).
+  lue=$(git ls-remote --get-url "$3" </dev/null 2>/dev/null) && [ "$lue" = "$3" ] || {
+    echo "pre-push : l'URL lue diffère de l'URL d'envoi (url.*.insteadOf) : refusé." >&2
+    return 1
+  }
+  main=''
+  if refs=$(GIT_TERMINAL_PROMPT=0 git -c 'core.sshCommand=ssh -o BatchMode=yes' -c http.proxy= \
+    -c http.sslVerify=true ls-remote "$3" refs/heads/main </dev/null 2>/dev/null); then
+    main=$(printf '%s\n' "$refs" | awk '$2 == "refs/heads/main" { print $1 }')
+  fi
+  [ -n "$main" ] && [ "$main" = "$2" ] || {
+    echo "pre-push : $1 doit pointer exactement sur le main de GitHub (${main:-illisible}), sans commit en plus." >&2
+    return 1
+  }
+}
 
 # Git passe sur l'entrée standard : <réf locale> <empreinte> <réf distante> <empreinte>.
 zero=0000000000000000000000000000000000000000
-while read -r _local_ref local_sha remote_ref remote_sha; do
+lignes=0
+creation_ia=non
+while read -r local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_ref" = "refs/heads/main" ]; then
-    echo "pre-push : envoi vers main refusé. Passer par une pull request." >&2
-    exit 1
+    refuse "envoi vers main refusé. Passer par une pull request."
   fi
-  [ "$local_sha" = "$zero" ] && continue
+  # --- refs envoyées (méthode 1.9.0) ---
+  # Ce que git met vraiment à jour, quelle que soit la commande ou la
+  # configuration (remote.origin.push, push.default, push.followTags, plusieurs
+  # pushurl : ce hook tourne une fois par URL). La garde guard-groupe.sh ne lit
+  # que le texte de la commande, avant qu'elle tourne : c'est ce contrôle qui
+  # compte.
+  lignes=$((lignes + 1))
+  [ "$local_sha" != "$zero" ] || refuse "suppression de $remote_ref refusée."
+  [ "$local_ref" = "$remote_ref" ] ||
+    refuse "$local_ref part sous un autre nom ($remote_ref) : refusé (remote.origin.push, refspec, push.default)."
+  if [ "$remote_sha" != "$zero" ]; then
+    git cat-file -e "$remote_sha" 2>/dev/null ||
+      refuse "$remote_ref a des commits non récupérés : git fetch, puis renvoyer."
+    git merge-base --is-ancestor "$remote_sha" "$local_sha" ||
+      refuse "envoi forcé refusé : $remote_ref perdrait des commits."
+  fi
+  case "$remote_ref" in
+    refs/heads/groupe/*)
+      if [ "$remote_sha" = "$zero" ] && [ "${NOUVEAU_GROUPE:-}" != "1" ]; then
+        creation_jalon "$remote_ref" "$local_sha" "${2:-}" || exit 1
+        creation_ia=oui
+      fi
+      ;;
+  esac
+  # La création par l'IA part seule : ni tag (push.followTags) ni autre ref.
+  if [ "$creation_ia" = oui ] && [ "$lignes" -gt 1 ]; then
+    refuse "une création de branche de jalon part seule dans l'envoi."
+  fi
+  # --- fin refs envoyées ---
   # --- taille des commits envoyés ---
   # pre-commit compte l'index par rapport à HEAD : un --amend, un cherry-pick ou
   # un revert lui échappent. Chaque nouveau commit (hors fusion) est recompté.

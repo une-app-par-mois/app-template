@@ -168,7 +168,7 @@ reglage_gm() { # reglage_gm <niveau> <zoneSensible> <fusionJalon>
 }
 garde() { # garde <décision attendue | rien> <commande> [hook]
   local sortie decision
-  sortie=$(jq -n --arg c "$2" '{tool_input: {command: $c}}' |
+  sortie=$(jq -n --arg c "$2" --arg d "${GM_CWD:-$gm/projet}" '{tool_input: {command: $c}, cwd: $d}' |
     GM_DIR="$gm" HOME="$gm/home" PATH="$gm/bin:$PATH" CLAUDE_PROJECT_DIR="$gm/projet" "${3:-$gm/guard-merge.sh}") || return 1
   decision=$(printf '%s' "$sortie" | jq -r '.hookSpecificOutput.permissionDecision // "rien"' 2>/dev/null || echo rien)
   [ -n "$sortie" ] || decision=rien
@@ -419,6 +419,89 @@ reglage_libre jalon pause automatique ia
 verifier "création de jalon : creationJalon absent, refusée" 0 cree deny jalon-2-avatar
 reglage_libre jalon pause automatique porteur ia
 verifier "création de jalon : envoiGroupe porteur, refusée" 0 cree deny jalon-2-avatar
+reglage_libre jalon pause automatique ia ia
+# Revue du report 1.9.0 (B1) : l'envoi part du dossier courant de la session ;
+# un autre clone n'a ni la même branche ni forcément le hook pre-push.
+git clone -q "$nu_gm" "$gm/autre"
+cree_ailleurs() { GM_CWD="$gm/autre" cree "$@"; }
+envoi_ailleurs() { GM_CWD="$gm/autre" envoi "$@"; }
+cree_nulle_part() { GM_CWD="$gm/nulle-part" cree "$@"; }
+verifier "création de jalon : depuis un autre dossier, refusée" 0 cree_ailleurs deny jalon-2-avatar
+verifier "création de jalon : dossier courant inexistant, refusée" 0 cree_nulle_part deny jalon-2-avatar
+verifier "garde des envois : depuis un autre dossier, refusé" 0 envoi_ailleurs deny "git $(printf 'pu%s' sh) origin groupe/jalon-6-existe"
+creation_message() { # la garde donne la forme de création quand la branche n'existe pas
+  jq -n --arg c "git $(printf 'pu%s' sh) origin groupe/jalon-7-x" --arg d "$gm/projet" '{tool_input: {command: $c}, cwd: $d}' |
+    HOME="$gm/home" PATH="$gm/bin:$PATH" CLAUDE_PROJECT_DIR="$gm/projet" "$gm/guard-groupe.sh" |
+    jq -e '.hookSpecificOutput.permissionDecisionReason | test("-u origin groupe/jalon-<n>-<name>")'
+}
+verifier "garde des envois : branche absente, message avec la forme de création" 0 creation_message
+
+# Hook pre-push (revue du report 1.9.0, B2) : la ref réellement envoyée, ligne
+# par ligne, dans le vrai dépôt, quelle que soit la configuration de git. Le
+# hook entier sans ses tests, branché par core.hooksPath ; GitHub joué par le
+# dépôt nu.
+mkdir -p "$gm/crochets" "$gm/projet/.claude/hooks"
+sed -e "s|^GITHUB_HTTPS=.*|GITHUB_HTTPS='$gm/github'|" -e '/^\.\/scripts\/test\.sh$/d' \
+  scripts/hooks/pre-push >"$gm/crochets/pre-push" && chmod +x "$gm/crochets/pre-push"
+cp "$gm/guard-merge.sh" "$gm/projet/.claude/hooks/guard-merge.sh"
+cp .claude/hooks/autonomie.sh "$gm/projet/.claude/hooks/autonomie.sh"
+gp config core.hooksPath "$gm/crochets"
+gp "pu""sh" -q --no-verify "$nu_gm" "$plus_gm:refs/heads/groupe/jalon-1-ancien"
+gp branch groupe/essai "$main_gm"
+gp branch groupe/jalon-1-ancien "$main_gm"
+envoie() { # envoie [VAR=valeur…] -- <arguments de l'envoi…>
+  local vars=()
+  while [ "$1" != -- ]; do vars+=("$1"); shift; done
+  shift
+  env -u NOUVEAU_GROUPE HOME="$gm/home" PATH="$gm/bin:$PATH" "${vars[@]}" \
+    git -C "$gm/projet" "pu""sh" -q "$@"
+}
+sur_github() { git -C "$nu_gm" rev-parse -q --verify "$1" 2>/dev/null; }
+absent_de_github() { ! sur_github "$1" >/dev/null; }
+retire_de_github() { git -C "$nu_gm" update-ref -d "$1"; }
+verifier "pre-push : création exacte de groupe/jalon permise" 0 envoie -- -u origin groupe/jalon-2-avatar
+retire_de_github refs/heads/groupe/jalon-2-avatar
+verifier "pre-push : création avec un commit en plus refusée" 1 envoie -- origin groupe/jalon-3-plus
+verifier "pre-push : création d'un groupe hors motif refusée" 1 envoie -- origin groupe/essai
+verifier "pre-push : le porteur crée un groupe (NOUVEAU_GROUPE=1)" 0 envoie NOUVEAU_GROUPE=1 -- origin groupe/essai
+retire_de_github refs/heads/groupe/essai
+gp config remote.origin."pu""sh" "+refs/heads/groupe/jalon-2-avatar:refs/heads/groupe/jalon-1-ancien"
+verifier "pre-push : remote.origin.push vers une branche existante, refusé" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : la branche existante garde ses commits" 0 test "$(sur_github refs/heads/groupe/jalon-1-ancien)" = "$plus_gm"
+gp config remote.origin."pu""sh" "refs/heads/groupe/jalon-2-avatar:refs/tags/v9"
+verifier "pre-push : remote.origin.push vers un tag, refusé" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : aucun tag créé" 0 absent_de_github refs/tags/v9
+gp config --unset remote.origin."pu""sh"
+gp tag -a v1.0.0 -m v1 "$main_gm"
+gp config "pu""sh.followTags" true
+verifier "pre-push : followTags ajoute un tag à la création, refusé" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : aucun tag après followTags" 0 absent_de_github refs/tags/v1.0.0
+verifier "pre-push : aucune branche après followTags" 0 absent_de_github refs/heads/groupe/jalon-2-avatar
+gp config --unset "pu""sh.followTags"
+gp tag -d v1.0.0 >/dev/null
+gp config --add remote.origin."pu""shurl" "$nu_gm"
+gp config --add remote.origin."pu""shurl" "$gm/faux.git"
+verifier "pre-push : deux pushurl, la seconde refusée" 1 envoie -- -u origin groupe/jalon-2-avatar
+verifier "pre-push : rien de créé dans l'autre dépôt" 0 test -z "$(git -C "$gm/faux.git" for-each-ref refs/heads/groupe)"
+retire_de_github refs/heads/groupe/jalon-2-avatar 2>/dev/null || true
+gp config --unset-all remote.origin."pu""shurl"
+gp fetch -q origin
+# push.default=upstream : une branche qui suit origin/main (git switch -c sans
+# --no-track) part vers main ; égale à main, rien ne part ; un commit en plus
+# arrive sur main : refusé.
+gp branch -q --set-upstream-to=origin/main groupe/jalon-3-plus
+gp config "pu""sh.default" upstream
+verifier "pre-push : push.default=upstream, un commit vers main refusé" 1 envoie -- origin groupe/jalon-3-plus
+verifier "pre-push : main intact après push.default=upstream" 0 test "$(sur_github refs/heads/main)" = "$main_gm"
+gp config --unset "pu""sh.default"
+gp branch -q --unset-upstream groupe/jalon-3-plus
+verifier "pre-push : suppression refusée" 1 envoie -- origin ":refs/heads/groupe/jalon-1-ancien"
+verifier "pre-push : envoi forcé refusé" 1 envoie -- origin "+groupe/jalon-1-ancien"
+verifier "pre-push : la branche est intacte" 0 test "$(sur_github refs/heads/groupe/jalon-1-ancien)" = "$plus_gm"
+verrous non
+verifier "pre-push : sans verrou, création refusée" 1 envoie -- -u origin groupe/jalon-2-avatar
+verrous oui
+gp config --unset core.hooksPath
 gp remote remove origin
 
 # Garde de la cible de gh (.claude/hooks/guard-gh-cible.sh) : sans --repo, gh

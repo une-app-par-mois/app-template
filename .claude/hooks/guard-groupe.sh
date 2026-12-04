@@ -18,10 +18,17 @@
 #                                               ls-remote, and absent there)
 #   - other commands get no opinion. Strict, moyen and ultra also deny
 #     `git push *groupe/*` by a rule.
-# The creation check reads GitHub before the command runs: the model's
-# pre-push does not bound it again. Limit (accepted with « libre »): other
+# Both group paths run only from the project root (the call's cwd): the send
+# leaves from the session's directory, another clone has other branches and
+# maybe no hook. This guard reads the command's text before it runs; the check
+# that counts is scripts/hooks/pre-push (méthode 1.9.0), which sees the refs
+# git really sends (remote.origin.push, push.default, followTags, several
+# pushurl, a branch moved meanwhile). Limits (accepted with « libre »): other
 # git settings written on purpose (http.<url>.*, ~/.ssh/config) could still
-# make ls-remote read another repository.
+# make ls-remote read another repository; the settings forced here apply to
+# the reading only, so core.sshCommand or ~/.ssh/config could send to another
+# host, as for any ticket/* send. ssh never prompts (BatchMode): a missing key
+# refuses instead of waiting for the hook's timeout.
 # The app's name comes from REPO in guard-merge.sh (one place to fill).
 # Input: the call's JSON on stdin. Output: the decision as JSON.
 set -euf
@@ -46,14 +53,16 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 2
 fi
 
-command=$(jq -r '.tool_input.command // ""') || decide deny "unreadable input."
+input=$(cat)
+command=$(printf '%s' "$input" | jq -r '.tool_input.command // ""') || decide deny "unreadable input."
+cwd=$(printf '%s' "$input" | jq -r '.cwd // ""') || decide deny "unreadable input."
 flat=$(printf '%s' "$command" | tr -d "\\\\'\"" | tr '\n\r' '  ')
 word() {
   printf '%s\n' "$flat" | grep -qE "(^|[^A-Za-z0-9_.-])$1([^A-Za-z0-9_.-]|\$)"
 }
 word git && word push || pass
 
-refused="a send is, alone and exactly, git push [-u] origin ticket/<name> or git push origin groupe/<name> (text quoting a send: git commit -F)."
+refused="a send is, alone and exactly, git push [-u] origin ticket/<name>, git push origin groupe/<name> or, to create a jalon branch, git push -u origin groupe/jalon-<n>-<name> (text quoting a send: git commit -F)."
 cr=$(printf '\r')
 case "$command" in
   *"
@@ -69,6 +78,11 @@ else
   printf '%s\n' "$command" | grep -qE "^ *git push origin groupe/$name *\$" || decide deny "$refused"
 fi
 
+# Group sends, created or not, from the project root only.
+root=$(cd "${CLAUDE_PROJECT_DIR:-/nonexistent}" 2>/dev/null && pwd -P) || decide deny "unknown project directory."
+here=$(cd "${cwd:-/nonexistent}" 2>/dev/null && pwd -P) || decide deny "unknown working directory."
+[ "$root" = "$here" ] || decide deny "a group branch is sent from the project root only."
+
 branch=$(printf '%s\n' "$command" | sed -E 's/^ *git push (-u )?origin (groupe\/[^ ]+) *$/\2/')
 repo=$(sed -n "s/^REPO='\(.*\)'\$/\1/p" "$(dirname "$0")/guard-merge.sh" 2>/dev/null) || repo=''
 app=${repo#*/}
@@ -83,7 +97,7 @@ if [ "$creating" = yes ]; then
     decide deny "the porteur creates a jalon branch (${reason#autonomie.sh: })."
   # No prompt, no stdin; settings that could make ls-remote read elsewhere forced.
   g() {
-    GIT_TERMINAL_PROMPT=0 git -C "$project" -c core.sshCommand=ssh -c http.proxy= \
+    GIT_TERMINAL_PROMPT=0 git -C "$project" -c 'core.sshCommand=ssh -o BatchMode=yes' -c http.proxy= \
       -c http.sslVerify=true "$@" </dev/null 2>/dev/null
   }
   # The URL the send goes to (pushurl, pushInsteadOf expanded): this repository.
@@ -107,7 +121,8 @@ if [ "$creating" = yes ]; then
 fi
 reason=$(sh "$(dirname "$0")/autonomie.sh" envoiGroupe "${CLAUDE_PROJECT_DIR:-}" "$app" 2>&1) ||
   decide deny "the porteur sends group branches (${reason#autonomie.sh: })."
-# Never a new remote branch: a jalon starts with the porteur.
+# Never a new remote branch on this path: creating one is the porteur's, or,
+# with creationJalon « ia », `git push -u origin groupe/jalon-<n>-<name>`.
 git -C "${CLAUDE_PROJECT_DIR:-}" rev-parse --verify -q "refs/remotes/origin/$branch" >/dev/null 2>&1 ||
-  decide deny "origin/$branch does not exist: the porteur creates a group branch."
+  decide deny "origin/$branch does not exist: a new group branch is the porteur's, or, with creationJalon « ia », git push -u origin groupe/jalon-<n>-<name>."
 pass
