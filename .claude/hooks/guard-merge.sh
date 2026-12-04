@@ -56,9 +56,13 @@ word() {
 }
 word gh || pass
 word alias && decide deny "gh aliases are refused (a merge could hide behind one)."
-# gh api writes could merge, change a base branch or forge the ci-local status.
+# gh api writes could merge, change a base branch, forge the ci-local status or
+# create a release and its tag. Short options may be grouped (-iX POST, -if):
+# any single-dash group holding X, f or F counts (méthode 1.9.0, independent
+# review). An alarm wire on the command's text, not a barrier: a command
+# disguised by the shell gets past it.
 if word api && printf '%s\n' "$flat" |
-  grep -qE 'graphql|(^|[[:space:]])(-[XfF]|--method|--field|--raw-field|--input)'; then
+  grep -qE 'graphql|(^|[[:space:]])(-[A-Za-z]*[XfF]|--method|--field|--raw-field|--input)'; then
   decide deny "gh api writes are refused (merge, base branch, statuses go through their own commands)."
 fi
 if word edit && printf '%s\n' "$flat" | grep -qE '(^|[[:space:]])(-B|--base)'; then

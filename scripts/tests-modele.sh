@@ -187,6 +187,11 @@ verifier "garde : deux lignes refusées" 0 garde deny "$fusion_gm
 echo"
 verifier "garde : alias gh refusé" 0 garde deny "gh alias set m 'pr merge'"
 verifier "garde : écriture gh api refusée" 0 garde deny "gh api -X PUT repos/test/app/pulls/12/merge"
+# Revue indépendante du report 1.9.0 (point 2) : options courtes groupées.
+verifier "garde : gh api -iX POST (options groupées), refusé" 0 garde deny "gh api -iX POST repos/test/app/releases"
+verifier "garde : gh api -if (options groupées), refusé" 0 garde deny "gh api -if tag_name=v1 repos/test/app/releases"
+verifier "garde : gh api -XPOST, refusé" 0 garde deny "gh api -XPOST repos/test/app/releases"
+verifier "garde : gh api en lecture avec -i, sans avis" 0 garde rien "gh api -i repos/test/app/pulls/12"
 verifier "garde : changement de base refusé" 0 garde deny "gh pr edit 12 --base main"
 verifier "garde : fusion automatique dans le jalon permise" 0 garde allow "$fusion_gm"
 pr_gm main non src/a.js
@@ -337,9 +342,18 @@ verrous oui
 
 # Garde des envois : un dépôt avec une branche distante groupe/jalon-1-x.
 git init -q -b ticket/012-x "$gm/projet"
-git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
+# Le vrai pre-push, commité (revue indépendante du report 1.9.0, point 4).
+mkdir -p "$gm/projet/scripts/hooks"
+cp scripts/hooks/pre-push "$gm/projet/scripts/hooks/pre-push"
+git -C "$gm/projet" add scripts/hooks/pre-push
+git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid commit -q -m x
 git -C "$gm/projet" update-ref refs/remotes/origin/groupe/jalon-1-x HEAD
 git -C "$gm/projet" config core.hooksPath scripts/hooks # comme scripts/setup-hooks.sh
+# « GitHub » (un dépôt nu) dès le départ : l'URL d'envoi est vérifiée pour tout
+# envoi (revue indépendante du report 1.9.0, point 3).
+mkdir -p "$gm/github/test"
+git init -q --bare "$gm/github/test/app.git"
+git -C "$gm/projet" remote add origin "$gm/github/test/app.git"
 envoi_gm="git push origin groupe/jalon-1-x"
 envoi() { garde "$1" "$2" "$gm/guard-groupe.sh"; }
 reglage_libre jalon pause automatique ia
@@ -368,6 +382,39 @@ verifier "garde des envois : envoiGroupe porteur, refusé" 0 envoi deny "$envoi_
 sans_jq_groupe() { printf '{}' | PATH=/nonexistent /bin/sh "$gm/guard-groupe.sh"; }
 verifier "garde des envois : sans jq, refus (code 2)" 2 sans_jq_groupe
 
+# Revue indépendante du report 1.9.0. Point 1 : send-pack, receive-pack et
+# http-push envoient sans pre-push ni le mot de l'envoi.
+verifier "garde des envois : git send-pack, refusé" 0 envoi deny "git send-pack $gm/github/test/app.git HEAD:refs/heads/main"
+verifier "garde des envois : git-receive-pack cité, refusé" 0 envoi deny "git-receive-pack ."
+verifier "garde des envois : git http-push, refusé" 0 envoi deny "git http-push https://x.invalid/ HEAD"
+# Point 3 : l'URL d'envoi est vérifiée pour tout envoi, ticket compris.
+reglage_libre jalon pause automatique ia
+ticket_gm="git $(printf 'pu%s' sh) origin ticket/012-x"
+verifier "garde des envois : ticket vers « GitHub », sans avis" 0 envoi rien "$ticket_gm"
+git -C "$gm/projet" config remote.origin.pushurl "$gm/faux.git"
+verifier "garde des envois : ticket vers un autre dépôt (pushurl), refusé" 0 envoi deny "$ticket_gm"
+verifier "garde des envois : groupe vers un autre dépôt (pushurl), refusé" 0 envoi deny "$envoi_gm"
+git -C "$gm/projet" config --unset remote.origin.pushurl
+mkdir -p "$gm/vide-groupe"
+cp .claude/hooks/guard-merge.sh "$gm/vide-groupe/guard-merge.sh"
+cp "$gm/guard-groupe.sh" "$gm/autonomie.sh" "$gm/vide-groupe/"
+verifier "garde des envois : REPO vide, ticket sans avis" 0 garde rien "$ticket_gm" "$gm/vide-groupe/guard-groupe.sh"
+verifier "garde des envois : REPO vide, groupe refusé" 0 garde deny "$envoi_gm" "$gm/vide-groupe/guard-groupe.sh"
+# Point 4 : un pre-push non exécutable est sauté par git ; un pre-push changé
+# dans la copie de travail n'est pas celui du dépôt.
+git -C "$gm/projet" config core.fileMode false # le mode seul ne compte pas comme changement
+chmod -x "$gm/projet/scripts/hooks/pre-push"
+verifier "garde des envois : pre-push non exécutable, refusé" 0 envoi deny "$ticket_gm"
+chmod +x "$gm/projet/scripts/hooks/pre-push"
+git -C "$gm/projet" config --unset core.fileMode
+printf '\nexit 0\n' >>"$gm/projet/scripts/hooks/pre-push"
+verifier "garde des envois : pre-push changé dans la copie de travail, refusé" 0 envoi deny "$ticket_gm"
+git -C "$gm/projet" checkout -q -- scripts/hooks/pre-push
+mv "$gm/projet/scripts/hooks/pre-push" "$gm/pre-push.bak"
+verifier "garde des envois : pre-push absent, refusé" 0 envoi deny "$ticket_gm"
+mv "$gm/pre-push.bak" "$gm/projet/scripts/hooks/pre-push"
+verifier "garde des envois : pre-push du dépôt, ticket sans avis" 0 envoi rien "$ticket_gm"
+
 # Création d'une branche de jalon (méthode 1.9.0) : creationJalon « ia », la
 # branche locale exactement sur le main de « GitHub » (un dépôt nu), absente là-bas.
 nu_gm="$gm/github/test/app.git"
@@ -380,7 +427,7 @@ main_gm=$(gp commit-tree "HEAD^{tree}" -p "$ancien_gm" -m main)
 plus_gm=$(gp commit-tree "HEAD^{tree}" -p "$main_gm" -m plus)
 gp "pu""sh" -q --no-verify "$nu_gm" "$main_gm:refs/heads/main" "$main_gm:refs/heads/groupe/jalon-6-existe"
 gp "pu""sh" -q --no-verify "$gm/faux.git" "$plus_gm:refs/heads/main"
-gp remote add origin "$nu_gm"
+gp remote set-url origin "$nu_gm"
 gp branch groupe/jalon-2-avatar "$main_gm"
 gp branch groupe/jalon-3-plus "$plus_gm"
 gp branch groupe/jalon-4-ancien "$ancien_gm"
