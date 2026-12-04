@@ -31,7 +31,7 @@ Les mots et abréviations de la méthode de travail (cycle de ticket, CI, garde-
 | Jalon | Étape du projet avec un objectif et un critère de sortie vérifiable ; regroupe plusieurs tickets. |
 | main | Branche principale, protégée : on n'y arrive que par une PR. |
 | Mode autonome | Réglage du porteur, hors du dépôt, qui fixe jusqu'où l'IA avance seule (`manuel`, `ticket`, `jalon`) ; la fusion dans `main`, les dépenses et les choix de produit ou de sécurité restent au porteur, sauf la fusion dans `main` qu'il peut confier à l'IA avec le profil `libre` (`fusionMain`). |
-| Profil libre | Profil de permissions hors du bac à sable, choisi exprès et moins sûr : l'IA envoie, lance la CI et ouvre les PR elle-même ; ses options (`fusionMain`, `envoiGroupe`) ne comptent que si le réglage et le profil en place sont verrouillés (`chattr +i`). |
+| Profil libre | Profil de permissions hors du bac à sable, choisi exprès et moins sûr : l'IA envoie, lance la CI et ouvre les PR elle-même ; ses options (`fusionMain`, `envoiGroupe`, `creationJalon`) ne comptent que si le réglage et le profil en place sont verrouillés (`chattr +i`). |
 | OWASP | Fondation qui publie le Top 10 des failles de sécurité les plus courantes du web. |
 | POC | Proof of Concept, preuve de concept : code jetable qui mesure si la partie risquée est faisable. |
 | Porteur | La personne qui décide du produit, valide les plans, teste et relit. |

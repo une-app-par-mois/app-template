@@ -10,8 +10,18 @@
 #                                               checked by autonomie.sh)
 #     anything else is refused: a bare push, --all, --branches, a refspec, two
 #     commands. Text that quotes a send goes through a file (git commit -F);
+#       git push -u origin groupe/jalon-<n>-<name>
+#                                              (méthode 1.9.0: creating a jalon
+#                                               branch, only with creationJalon
+#                                               « ia »; the local branch must be
+#                                               exactly GitHub's main, read by
+#                                               ls-remote, and absent there)
 #   - other commands get no opinion. Strict, moyen and ultra also deny
 #     `git push *groupe/*` by a rule.
+# The creation check reads GitHub before the command runs: the model's
+# pre-push does not bound it again. Limit (accepted with « libre »): other
+# git settings written on purpose (http.<url>.*, ~/.ssh/config) could still
+# make ls-remote read another repository.
 # The app's name comes from REPO in guard-merge.sh (one place to fill).
 # Input: the call's JSON on stdin. Output: the decision as JSON.
 set -euf
@@ -50,13 +60,51 @@ case "$command" in
 "* | *"$cr"*) decide deny "$refused" ;;
 esac
 name='[A-Za-z0-9_][A-Za-z0-9._-]*'
+jalon='groupe/jalon-[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*'
 printf '%s\n' "$command" | grep -qE "^ *git push (-u )?origin ticket/$name *\$" && pass
-printf '%s\n' "$command" | grep -qE "^ *git push origin groupe/$name *\$" || decide deny "$refused"
+creating=no
+if printf '%s\n' "$command" | grep -qE "^ *git push -u origin $jalon *\$"; then
+  creating=yes
+else
+  printf '%s\n' "$command" | grep -qE "^ *git push origin groupe/$name *\$" || decide deny "$refused"
+fi
 
-branch=$(printf '%s\n' "$command" | sed -E 's/^ *git push origin (groupe\/[^ ]+) *$/\1/')
+branch=$(printf '%s\n' "$command" | sed -E 's/^ *git push (-u )?origin (groupe\/[^ ]+) *$/\2/')
 repo=$(sed -n "s/^REPO='\(.*\)'\$/\1/p" "$(dirname "$0")/guard-merge.sh" 2>/dev/null) || repo=''
 app=${repo#*/}
 [ -n "$app" ] && [ "$app" != "$repo" ] || decide deny "REPO is not filled in .claude/hooks/guard-merge.sh (owner/app)."
+
+# Creating a jalon branch (méthode 1.9.0): exactly on GitHub's main, nothing
+# more, so that no commit of the AI becomes a protected start (Semgrep).
+GITHUB_HTTPS='https://github.com'
+if [ "$creating" = yes ]; then
+  project=${CLAUDE_PROJECT_DIR:-}
+  reason=$(sh "$(dirname "$0")/autonomie.sh" creationJalon "$project" "$app" 2>&1) ||
+    decide deny "the porteur creates a jalon branch (${reason#autonomie.sh: })."
+  # No prompt, no stdin; settings that could make ls-remote read elsewhere forced.
+  g() {
+    GIT_TERMINAL_PROMPT=0 git -C "$project" -c core.sshCommand=ssh -c http.proxy= \
+      -c http.sslVerify=true "$@" </dev/null 2>/dev/null
+  }
+  # The URL the send goes to (pushurl, pushInsteadOf expanded): this repository.
+  url=$(g remote get-url --push origin) || decide deny "origin has no URL."
+  case "$url" in
+    "$GITHUB_HTTPS/$repo" | "$GITHUB_HTTPS/$repo.git" | "git@github.com:$repo" | "git@github.com:$repo.git") ;;
+    *) decide deny "origin does not send to $repo on GitHub." ;;
+  esac
+  # ls-remote follows url.*.insteadOf, a send pushInsteadOf: the URL read must
+  # be the URL sent to, or another repository could answer for GitHub.
+  read_url=$(g ls-remote --get-url "$url") || decide deny "GitHub unreadable."
+  [ "$read_url" = "$url" ] || decide deny "the URL read differs from the URL sent to (url.*.insteadOf)."
+  refs=$(g ls-remote "$url" refs/heads/main "refs/heads/$branch") || decide deny "GitHub unreadable."
+  main=$(printf '%s\n' "$refs" | awk '$2 == "refs/heads/main" { print $1 }')
+  there=$(printf '%s\n' "$refs" | awk -v b="refs/heads/$branch" '$2 == b { print $1 }')
+  [ -z "$there" ] || decide deny "$branch already exists on GitHub."
+  here=$(g rev-parse --verify -q "refs/heads/$branch^{commit}") || decide deny "no local branch $branch."
+  [ -n "$main" ] && [ "$here" = "$main" ] ||
+    decide deny "$branch must point exactly at GitHub's main, nothing more."
+  pass
+fi
 reason=$(sh "$(dirname "$0")/autonomie.sh" envoiGroupe "${CLAUDE_PROJECT_DIR:-}" "$app" 2>&1) ||
   decide deny "the porteur sends group branches (${reason#autonomie.sh: })."
 # Never a new remote branch: a jalon starts with the porteur.

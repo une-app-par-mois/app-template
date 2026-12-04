@@ -230,7 +230,9 @@ verifier "garde : sans réglage, demandé" 0 garde ask "$fusion_gm"
 # Profil libre (méthode 1.7.0) : fusionMain, envoiGroupe, sans-relecture.
 # lsattr est simulé : un fichier compte pour verrouillé si <fichier>.verrou existe.
 cp .claude/hooks/autonomie.sh "$gm/autonomie.sh"
-cp .claude/hooks/guard-groupe.sh "$gm/guard-groupe.sh" && chmod +x "$gm/guard-groupe.sh"
+# GitHub est joué par des dépôts nus sous $gm/github (création d'un jalon, 1.9.0).
+sed "s|^GITHUB_HTTPS=.*|GITHUB_HTTPS='$gm/github'|" .claude/hooks/guard-groupe.sh >"$gm/guard-groupe.sh" &&
+  chmod +x "$gm/guard-groupe.sh"
 mkdir -p "$gm/projet/.claude"
 local_gm="$gm/projet/.claude/settings.local.json"
 printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
@@ -239,9 +241,9 @@ cat >"$gm/bin/lsattr" <<'SH'
 if [ -e "$2.verrou" ]; then echo "----i---------e------- $2"; else echo "--------------e------- $2"; fi
 SH
 chmod +x "$gm/bin/lsattr"
-reglage_libre() { # reglage_libre <niveau> <zoneSensible> <fusionMain> <envoiGroupe>
-  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"automatique","fusionMain":"%s","envoiGroupe":"%s"}\n' \
-    "$1" "$2" "$3" "$4" >"$gm/home/.config/app/autonomie.json"
+reglage_libre() { # reglage_libre <niveau> <zoneSensible> <fusionMain> <envoiGroupe> [creationJalon]
+  printf '{"niveau":"%s","zoneSensible":"%s","fusionJalon":"automatique","fusionMain":"%s","envoiGroupe":"%s"%s}\n' \
+    "$1" "$2" "$3" "$4" "${5:+,\"creationJalon\":\"$5\"}" >"$gm/home/.config/app/autonomie.json"
 }
 verrous() { # verrous oui|non
   if [ "$1" = oui ]; then
@@ -266,6 +268,15 @@ printf '{"sandbox":{"enabled":false}}\n' >"$local_gm"
 reglage_libre ticket pause automatique porteur
 verifier "autonomie : fusionMain sans niveau jalon, non" 1 option fusionMain
 verifier "autonomie : envoiGroupe porteur, non" 1 option envoiGroupe
+# creationJalon (méthode 1.9.0) : exige aussi envoiGroupe « ia ».
+reglage_libre jalon pause manuelle ia ia
+verifier "autonomie : creationJalon et envoiGroupe ia, oui" 0 option creationJalon
+reglage_libre jalon pause manuelle porteur ia
+verifier "autonomie : creationJalon sans envoiGroupe ia, non" 1 option creationJalon
+reglage_libre jalon pause manuelle ia
+verifier "autonomie : creationJalon absent, non" 1 option creationJalon
+reglage_libre jalon pause manuelle ia porteur
+verifier "autonomie : creationJalon porteur, non" 1 option creationJalon
 printf '{' >"$gm/home/.config/app/autonomie.json"
 verifier "autonomie : réglage cassé, non" 1 option fusionMain
 
@@ -355,6 +366,60 @@ reglage_libre jalon pause automatique porteur
 verifier "garde des envois : envoiGroupe porteur, refusé" 0 envoi deny "$envoi_gm"
 sans_jq_groupe() { printf '{}' | PATH=/nonexistent /bin/sh "$gm/guard-groupe.sh"; }
 verifier "garde des envois : sans jq, refus (code 2)" 2 sans_jq_groupe
+
+# Création d'une branche de jalon (méthode 1.9.0) : creationJalon « ia », la
+# branche locale exactement sur le main de « GitHub » (un dépôt nu), absente là-bas.
+nu_gm="$gm/github/test/app.git"
+mkdir -p "$gm/github/test"
+git init -q --bare "$nu_gm"
+git init -q --bare "$gm/faux.git"
+gp() { git -C "$gm/projet" -c user.name=t -c user.email=t@t.invalid "$@"; }
+ancien_gm=$(gp rev-parse HEAD)
+main_gm=$(gp commit-tree "HEAD^{tree}" -p "$ancien_gm" -m main)
+plus_gm=$(gp commit-tree "HEAD^{tree}" -p "$main_gm" -m plus)
+gp "pu""sh" -q --no-verify "$nu_gm" "$main_gm:refs/heads/main" "$main_gm:refs/heads/groupe/jalon-6-existe"
+gp "pu""sh" -q --no-verify "$gm/faux.git" "$plus_gm:refs/heads/main"
+gp remote add origin "$nu_gm"
+gp branch groupe/jalon-2-avatar "$main_gm"
+gp branch groupe/jalon-3-plus "$plus_gm"
+gp branch groupe/jalon-4-ancien "$ancien_gm"
+gp branch groupe/jalon-6-existe "$main_gm"
+gp branch groupe/jalon-02-x "$main_gm"
+cree() { envoi "$1" "git $(printf 'pu%s' sh) -u origin groupe/$2"; }
+reglage_libre jalon pause automatique ia ia
+verifier "création de jalon : exactement sur main, permise" 0 cree rien jalon-2-avatar
+verifier "création de jalon : un commit en plus, refusée" 0 cree deny jalon-3-plus
+verifier "création de jalon : main plus ancien, refusée" 0 cree deny jalon-4-ancien
+verifier "création de jalon : branche locale absente, refusée" 0 cree deny jalon-5-absent
+verifier "création de jalon : déjà sur GitHub, refusée" 0 cree deny jalon-6-existe
+verifier "création de jalon : numéro avec zéro, refusée" 0 cree deny jalon-02-x
+verifier "création de jalon : hors motif, refusée" 0 cree deny essai
+verifier "création de jalon : sans -u, refusée" 0 envoi deny "git $(printf 'pu%s' sh) origin groupe/jalon-2-avatar"
+gp config "url.$gm/faux.git.insteadOf" "$nu_gm"
+verifier "création de jalon : insteadOf sur l'envoi, refusée" 0 cree deny jalon-2-avatar
+# Asymétrie : l'envoi part vers « GitHub » (pushInsteadOf), la lecture vers un
+# autre dépôt (insteadOf) : l'URL lue doit être l'URL d'envoi.
+gp remote set-url origin "$gm/alias"
+gp config "url.$nu_gm.$(printf 'pu%s' sh)InsteadOf" "$gm/alias"
+verifier "création de jalon : main lu dans un autre dépôt, refusée" 0 cree deny jalon-3-plus
+gp config --remove-section "url.$nu_gm"
+gp remote set-url origin "$nu_gm"
+gp config --remove-section "url.$gm/faux.git"
+gp config remote.origin.pushurl "$gm/faux.git"
+verifier "création de jalon : envoi vers un autre dépôt, refusée" 0 cree deny jalon-2-avatar
+gp config --unset remote.origin.pushurl
+rm -rf "$gm/github/test/hors-ligne"
+gp remote set-url origin "$gm/github/test/hors-ligne.git"
+verifier "création de jalon : origin hors du dépôt attendu, refusée" 0 cree deny jalon-2-avatar
+gp remote set-url origin "$nu_gm"
+verrous non
+verifier "création de jalon : sans verrou, refusée" 0 cree deny jalon-2-avatar
+verrous oui
+reglage_libre jalon pause automatique ia
+verifier "création de jalon : creationJalon absent, refusée" 0 cree deny jalon-2-avatar
+reglage_libre jalon pause automatique porteur ia
+verifier "création de jalon : envoiGroupe porteur, refusée" 0 cree deny jalon-2-avatar
+gp remote remove origin
 
 # Garde de la cible de gh (.claude/hooks/guard-gh-cible.sh) : sans --repo, gh
 # vise le remote marqué par `gh repo set-default`, sinon upstream avant origin.
